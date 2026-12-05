@@ -1,0 +1,47 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.rankedfsg.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "AbstractBlockMixin",
+    "AbstractTraderEntityMixin",
+    "ChunkGeneratorMixin",
+    "DimensionTypeMixin",
+    "DrownedEntityMixin",
+    "DungeonFeatureMixin",
+    "DungeonSpawnerMixin",
+    "ElderGuardianEntityMixin",
+    "EntityAccessor",
+    "EnderPearlEntityMixin",
+    "EyeOfEnderEntityMixin",
+    "GeneratorOptionsMixin",
+    "HoldingPatternPhaseMixin",
+    "LevelPropertiesAccessor",
+    "LivingEntityMixin",
+    "LootableContainerBlockEntityAccessor",
+    "MinecraftServerAccessor",
+    "MinecraftServerMixin",
+    "MobSpawnerLogicMixin",
+    "PiglinBrainMixin",
+    "PortalForcerMixin",
+    "PortalRoomMixin",
+    "ServerChunkManagerInvoker",
+    "ServerPlayerEntityMixin",
+    "ServerWorldMixin",
+    "SetStewEffectLootFunctionMixin",
+    "SheepEntityMixin",
+    "SlimeEntityMixin",
+    "SpawnHelperMixin",
+    "StrafePlayerPhaseMixin",
+    "StrongholdStartMixin",
+    "StructureFeatureMixin",
+    "SurfaceChunkGeneratorAccessor"
+  ],
+  "client": [
+    "GeneratorOptionsClientMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

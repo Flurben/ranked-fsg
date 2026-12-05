@@ -1,0 +1,70 @@
+plugins {
+    id "fabric-loom" version "$loom_version"
+}
+
+version = "$mod_version+$minecraft_version"
+
+base {
+    archivesName = archives_name
+}
+
+repositories {
+    mavenCentral()
+    maven { url "https://jitpack.io" }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:$minecraft_version"
+    mappings "net.fabricmc:yarn:$yarn_mappings:v2"
+    modImplementation "net.fabricmc:fabric-loader:$loader_version"
+
+    // SeedFinding libraries (KaptainWutax et al.): structure, biome, terrain and loot simulation.
+    // Bundled into the mod jar with jar-in-jar.
+    for (lib in ["mc_math:1.171.0", "mc_seed:1.171.2", "mc_core:1.210.0", "mc_noise:1.171.1",
+                 "mc_biome:1.171.1", "mc_terrain:1.171.1", "mc_feature:1.171.11"]) {
+        implementation("com.seedfinding:$lib") { transitive = false }
+        include("com.seedfinding:$lib")
+    }
+
+    // Atum's SeedProvider API (singleplayer auto-reset). Optional at runtime: only used when Atum is installed.
+    modCompileOnly("com.github.contariaa:atum:v2.5") { transitive = false }
+
+    // Dev client only (never shipped): Atum for filtered singleplayer worlds. Atum needs SpeedrunAPI, which isn't on
+    // a maven: drop its jar (github.com/contariaa/SpeedrunAPI releases) into devmods/. Skipped for runServer because
+    // SpeedrunAPI is client-only.
+    if (!gradle.startParameter.taskNames.any { it.contains("runServer") }) {
+        modLocalRuntime("com.github.contariaa:atum:v2.5") { transitive = false }
+        modLocalRuntime("net.fabricmc.fabric-api:fabric-api:0.18.0+build.387-1.16.1") { exclude group: "net.fabricmc", module: "fabric-loader" }
+        modLocalRuntime(fileTree("devmods") { include "*.jar" })
+    }
+}
+
+processResources {
+    inputs.property "version", version
+    filesMatching("fabric.mod.json") {
+        expand "version": version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.encoding = "UTF-8"
+    it.options.release.set(8)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+loom {
+    runs {
+        server { vmArg "-Drankedfsg.audit=true" }
+    }
+}
+
+// Self-check + benchmark for the filter: ./gradlew benchFilter [-Pcount=20]
+tasks.register("benchFilter", JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = "dev.rankedfsg.filter.FilterBench"
+    args = (project.findProperty("benchArgs") ?: (project.findProperty("count") ?: "10")).toString().split(" ").toList()
+}

@@ -1,0 +1,42 @@
+# Ranked FSG
+
+A Fabric mod for Minecraft 1.16.1 that gives singleplayer and co-op worlds MCSR Ranked-style filtered seeds and
+standardized RNG. It is not affiliated with MCSR Ranked; Ranked's own mod is closed source, so the rules here are
+rebuilt from its public documentation.
+
+## What it does
+
+- **Filtered seeds** using Ranked's private-room mix: village, shipwreck, desert temple, ruined portal or buried
+  treasure start (equally likely), with a bastion and fortress close to the Nether entry. Seeds are searched with the
+  [SeedFinding](https://github.com/SeedFinding) libraries and then checked against the real placed blocks (village
+  and bastion layout, chest loot, open Nether terrain) before the world loads. A separate Nether seed is used.
+- **Ranked worldgen tweaks:** lava pools near village/desert-temple starts, no dungeons/ocean ruins/mineshafts near
+  spawn, the same eye pattern in every stronghold. Ocean starts are filtered for nearby magma ravines.
+- **Standardized RNG** seeded from the world: piglin barters, blaze rods, pearls, eye breaks, flint, dragon perch,
+  mob drops and more, saved with the world so reloads continue the same sequences.
+
+## Install
+
+Fabric Loader 0.14+ on Minecraft 1.16.1. Drop `ranked-fsg-<version>.jar` into `mods/`.
+
+- **Singleplayer:** install [Atum](https://github.com/contariaa/atum) (and its dependencies). Atum's reset creates
+  each new world with a filtered seed.
+- **Co-op, hosted from singleplayer:** the host adds [e4mc Retro](https://modrinth.com/mod/e4mc-retro), clicks
+  Open to LAN and shares the address it prints. Friends join with plain 1.16.1.
+- **Co-op, dedicated server:** put the mod on the server and leave `level-seed` blank; a new world gets a filtered
+  seed. Players don't need the mod.
+
+## Config
+
+`config/ranked-fsg.properties` (written on first launch):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `threads` | CPU cores | Seed-search threads |
+| `filter_server_seed` | `true` | Dedicated servers filter a blank `level-seed` |
+| `standardize_rng` | `true` | Ranked-style seeded drops, barters and eye breaks |
+
+## Building
+
+JDK 17: `./gradlew build` puts the jar in `build/libs/`. `./gradlew benchFilter -Pcount=10` times the seed search.
+For `runClient` with Atum, put the SpeedrunAPI jar in `devmods/` (see `build.gradle`).

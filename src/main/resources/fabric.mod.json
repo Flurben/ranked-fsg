@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "ranked-fsg",
+  "version": "${version}",
+  "name": "Ranked FSG",
+  "description": "MCSR Ranked-style filtered seeds and standardized RNG for singleplayer (via Atum) and co-op servers.",
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.rankedfsg.RankedFsg"],
+    "client": ["dev.rankedfsg.RankedFsgClient"]
+  },
+  "mixins": ["ranked-fsg.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.14.0",
+    "minecraft": "1.16.1"
+  },
+  "suggests": {
+    "atum": ">=2.0"
+  }
+}

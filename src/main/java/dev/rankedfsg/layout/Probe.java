@@ -1,0 +1,317 @@
+package dev.rankedfsg.layout;
+
+import com.google.common.collect.ImmutableList;
+import dev.rankedfsg.RankedFsg;
+import dev.rankedfsg.WorldPlans;
+import dev.rankedfsg.filter.RankedFilter;
+import dev.rankedfsg.mixin.LootableContainerBlockEntityAccessor;
+import dev.rankedfsg.mixin.MinecraftServerAccessor;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.LootableContainerBlockEntity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.loot.context.LootContext;
+import net.minecraft.loot.context.LootContextParameters;
+import net.minecraft.loot.context.LootContextTypes;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.WorldGenerationProgressListener;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.structure.StructurePiece;
+import net.minecraft.structure.StructureStart;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockBox;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.World;
+import net.minecraft.world.biome.source.BiomeAccess;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.ChunkStatus;
+import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.world.dimension.DimensionOptions;
+import net.minecraft.world.dimension.DimensionType;
+import net.minecraft.world.gen.GeneratorOptions;
+import net.minecraft.world.gen.feature.StructureFeature;
+import net.minecraft.world.level.UnmodifiableLevelProperties;
+import net.minecraft.world.level.storage.LevelStorage;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * Checks the Ranked rules that depend on placed blocks (chest loot, stables gap gold, Nether open terrain) by
+ * generating the relevant chunks of a candidate seed in throwaway worlds, before the real world is created.
+ */
+public final class Probe {
+	private static final Set<Item> FOOD = new HashSet<>(Arrays.asList(Items.BREAD, Items.CARROT, Items.POTATO,
+		Items.BAKED_POTATO, Items.APPLE, Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE, Items.GOLDEN_CARROT,
+		Items.COOKED_COD, Items.COOKED_SALMON, Items.COOKED_BEEF, Items.COOKED_PORKCHOP, Items.COOKED_CHICKEN,
+		Items.COOKED_MUTTON, Items.BEETROOT, Items.MELON_SLICE, Items.PUMPKIN_PIE, Items.WHEAT));
+	private static final Identifier BRIDGE_CHEST = new Identifier("chests/bastion_bridge");
+
+	/** What the last passing Nether check measured on this thread, for the log. */
+	public static final ThreadLocal<String> LAST_BASTION = new ThreadLocal<>();
+
+	private Probe() {}
+
+	/** Overworld rules needing placed blocks (villages only). @return null if they pass, else the failed rule. */
+	public static String checkOverworld(MinecraftServer server, long seed) throws IOException {
+		WorldPlans.Plan plan = WorldPlans.get(seed);
+		if (plan.type != RankedFilter.OverworldType.VILLAGE) return null; // other starts are fully checked in the filter
+		return inProbeWorld(server, seed, World.OVERWORLD, DimensionType.OVERWORLD_REGISTRY_KEY, DimensionOptions.OVERWORLD,
+			w -> checkVillage(server, w, plan));
+	}
+
+	/** Bastion chests, stables gaps and Nether open terrain. @return null if they pass, else the failed rule. */
+	public static String checkNether(MinecraftServer server, long seed) throws IOException {
+		WorldPlans.Plan plan = WorldPlans.get(seed);
+		return inProbeWorld(server, seed, World.NETHER, DimensionType.THE_NETHER_REGISTRY_KEY, DimensionOptions.NETHER,
+			w -> checkNether(server, w, plan));
+	}
+
+	private static String inProbeWorld(MinecraftServer server, long seed, net.minecraft.util.registry.RegistryKey<World> key,
+			net.minecraft.util.registry.RegistryKey<DimensionType> typeKey, net.minecraft.util.registry.RegistryKey<DimensionOptions> dimKey,
+			java.util.function.Function<ServerWorld, String> check) throws IOException {
+		Path dir = RankedFsg.scratchDir().resolve("probe");
+		LevelStorage.Session session = LevelStorage.create(dir).createSession("probe-" + Long.toHexString(seed) + "-" + key.getValue().getPath());
+		try {
+			GeneratorOptions options = server.getSaveProperties().getGeneratorOptions();
+			ServerWorld world = probeWorld(server, session, key, typeKey, options.getDimensionMap().get(dimKey), seed);
+			try {
+				return check.apply(world);
+			} finally {
+				// worldgen queues follow-up tasks (e.g. village POIs) on the server thread; run them while the probe
+				// world is still open, or they would later wait forever on its closed storage
+				while (world.getChunkManager().executeQueuedTasks() || server.getTaskCount() > 0) {
+					server.runTasks(() -> server.getTaskCount() == 0);
+				}
+				world.close();
+			}
+		} finally {
+			Path root = session.getDirectory(net.minecraft.util.WorldSavePath.ROOT);
+			session.close();
+			try (Stream<Path> files = Files.walk(root)) {
+				files.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+			}
+		}
+	}
+
+	private static ServerWorld probeWorld(MinecraftServer server, LevelStorage.Session session, net.minecraft.util.registry.RegistryKey<World> key,
+			net.minecraft.util.registry.RegistryKey<DimensionType> typeKey, DimensionOptions dim, long seed) {
+		UnmodifiableLevelProperties props = new UnmodifiableLevelProperties(server.getSaveProperties(), server.getSaveProperties().getMainWorldProperties());
+		return new ServerWorld(server, ((MinecraftServerAccessor) server).rankedfsg$getWorkerExecutor(), session, props, key, typeKey,
+			dim.getDimensionType(), NO_PROGRESS, dim.getChunkGenerator(), false, BiomeAccess.hashSeed(seed), ImmutableList.of(), false);
+	}
+
+	private static final WorldGenerationProgressListener NO_PROGRESS = new WorldGenerationProgressListener() {
+		@Override public void start(ChunkPos spawnPos) {}
+		@Override public void setChunkStatus(ChunkPos pos, ChunkStatus status) {}
+		@Override public void stop() {}
+	};
+
+	// ---------------------------------------------------------------- village
+
+	/**
+	 * Ranked village: a blacksmith; at least 7 iron (or 4 iron + 3 diamonds) counting the iron golem's 4, or 10+
+	 * obsidian in chests (then the golem's iron is enough); food; taiga villages always have 10+ obsidian.
+	 */
+	static String checkVillage(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
+		StructureStart<?> start = world.getChunk(plan.structureChunkX, plan.structureChunkZ, ChunkStatus.STRUCTURE_STARTS)
+			.getStructureStart(StructureFeature.VILLAGE);
+		if (start == null || !start.hasChildren()) return "village did not generate";
+		List<String> pieces = Layouts.pieceNames(start);
+		if (!Layouts.villageLayoutOk(pieces)) return "village has no blacksmith";
+		boolean taiga = pieces.stream().anyMatch(p -> p.contains("village/taiga/"));
+
+		List<ItemStack> loot = new ArrayList<>();
+		int hay = 0;
+		java.util.Map<BlockPos, String> owners = containerOwners(server, start);
+		for (Chunk chunk : chunks(world, start.getBoundingBox())) {
+			for (BlockEntity be : blockEntities(chunk)) {
+				if (!owners.containsKey(be.getPos())) continue;
+				List<ItemStack> items = roll(server, world, be);
+				loot.addAll(items);
+				if (Boolean.getBoolean("rankedfsg.audit")) { // dev: lets a test compare against chests broken in-game
+					RankedFsg.LOG.info("probe chest {} {} {} {}: {} iron, {} diamonds, {} obsidian", be.getPos().getX(), be.getPos().getY(), be.getPos().getZ(),
+						owners.get(be.getPos()), iron(items), count(items, Items.DIAMOND), count(items, Items.OBSIDIAN));
+				}
+			}
+			hay += countBlocks(chunk, start.getBoundingBox(), Blocks.HAY_BLOCK.getDefaultState());
+		}
+		int iron = iron(loot), diamonds = count(loot, Items.DIAMOND), obsidian = count(loot, Items.OBSIDIAN);
+		boolean food = hay > 0 || loot.stream().anyMatch(s -> FOOD.contains(s.getItem()));
+		if (taiga && obsidian < 10) return "taiga village with " + obsidian + " obsidian";
+		boolean ironOk = iron + 4 >= 7 || diamonds >= 3 || obsidian >= 10;
+		if (!ironOk) return "village chests: " + iron + " iron, " + diamonds + " diamonds, " + obsidian + " obsidian";
+		if (!food) return "village has no food";
+		return null;
+	}
+
+	// ---------------------------------------------------------------- nether
+
+	/**
+	 * Ranked bastion: 3+ iron and 5+ obsidian in the ramparts' chests (housing: any chest; bridge: the lodestone chest
+	 * counts); stables good gaps must still hold gold. Then open terrain from the Nether entry to the bastion and
+	 * from the bastion to the fortress.
+	 */
+	static String checkNether(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
+		StructureStart<?> start = world.getChunk(plan.bastionChunkX, plan.bastionChunkZ, ChunkStatus.STRUCTURE_STARTS)
+			.getStructureStart(StructureFeature.BASTION_REMNANT);
+		if (start == null || !start.hasChildren()) return "bastion did not generate";
+		List<String> pieces = Layouts.pieceNames(start);
+		if (!Layouts.bastionLayoutOk(pieces)) return "bastion layout " + Layouts.bastionType(pieces);
+		Layouts.BastionType type = Layouts.bastionType(pieces);
+
+		List<ItemStack> loot = new ArrayList<>();
+		int goodGaps = 0;
+		List<Chunk> chunks = chunks(world, start.getBoundingBox());
+		java.util.Map<BlockPos, String> owners = containerOwners(server, start);
+		for (Chunk chunk : chunks) {
+			for (BlockEntity be : blockEntities(chunk)) {
+				String piece = owners.get(be.getPos());
+				if (!(be instanceof LootableContainerBlockEntity) || piece == null) continue;
+				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
+				boolean counts = type == Layouts.BastionType.HOUSING || piece.contains("/ramparts/")
+					|| (type == Layouts.BastionType.BRIDGE && BRIDGE_CHEST.equals(table));
+				if (counts) {
+					List<ItemStack> items = roll(server, world, be);
+					loot.addAll(items);
+					if (Boolean.getBoolean("rankedfsg.audit")) { // dev: lets a test compare against chests broken in-game
+						RankedFsg.LOG.info("probe chest {} {}: {} iron, {} obsidian", be.getPos().getX() + " " + be.getPos().getY() + " " + be.getPos().getZ(), piece, iron(items), count(items, Items.OBSIDIAN));
+					}
+				}
+			}
+		}
+		for (StructurePiece p : start.getChildren()) {
+			if (!Layouts.pieceName(p).contains(Layouts.GOOD_GAP)) continue;
+			int gold = 0;
+			for (Chunk chunk : chunks) gold += countBlocks(chunk, p.getBoundingBox(), Blocks.GOLD_BLOCK.getDefaultState());
+			if (gold > 0) goodGaps++;
+		}
+		if (type == Layouts.BastionType.STABLES) {
+			boolean triple = pieces.stream().anyMatch(p -> p.contains(Layouts.TRIPLE_RAMPART_STABLES));
+			if (!(goodGaps >= 2 || (goodGaps >= 1 && triple))) return "stables with " + goodGaps + " good gaps";
+		}
+		int iron = iron(loot), obsidian = count(loot, Items.OBSIDIAN);
+		if (iron < 3 || obsidian < 5) return type + " bastion rampart chests: " + iron + " iron, " + obsidian + " obsidian";
+		LAST_BASTION.set(type + " bastion, rampart chests " + iron + " iron, " + obsidian + " obsidian" + (type == Layouts.BastionType.STABLES ? ", " + goodGaps + " good gaps" : ""));
+
+		BlockBox b = start.getBoundingBox();
+		double[] bastion = {(b.minX + b.maxX) / 2.0, (b.minY + b.maxY) / 2.0, (b.minZ + b.maxZ) / 2.0};
+		double[] entry = {Math.floor(plan.spawnX / 8.0), 64, Math.floor(plan.spawnZ / 8.0)}; // Ranked standardizes entry by spawn
+		if (!OpenTerrain.open(world, entry, bastion)) return "no open terrain from the Nether entry to the bastion (" + OpenTerrain.LAST.get() + ")";
+		StructureStart<?> fortress = world.getChunk(plan.fortressChunkX, plan.fortressChunkZ, ChunkStatus.STRUCTURE_STARTS)
+			.getStructureStart(StructureFeature.FORTRESS);
+		if (fortress == null || !fortress.hasChildren()) return "fortress did not generate";
+		BlockBox f = fortress.getChildren().get(0).getBoundingBox(); // the fortress start piece
+		double[] fort = {(f.minX + f.maxX) / 2.0, (f.minY + f.maxY) / 2.0, (f.minZ + f.maxZ) / 2.0};
+		if (!OpenTerrain.open(world, bastion, fort)) return "no open terrain from the bastion to the fortress (" + OpenTerrain.LAST.get() + ")";
+		return null;
+	}
+
+	// ---------------------------------------------------------------- helpers
+
+	private static final java.util.regex.Pattern TEMPLATE = java.util.regex.Pattern.compile("Single\\[Left\\[([^\\]]+)\\]\\]");
+
+	/**
+	 * Container positions each piece's own template places (piece bounding boxes overlap, so a box test cannot tell
+	 * which piece a chest belongs to). Same transform the jigsaw code uses for the template's jigsaw blocks.
+	 */
+	private static java.util.Map<BlockPos, String> containerOwners(MinecraftServer server, StructureStart<?> start) {
+		java.util.Map<BlockPos, String> owners = new java.util.HashMap<>();
+		for (StructurePiece p : start.getChildren()) {
+			if (!(p instanceof net.minecraft.structure.PoolStructurePiece)) continue;
+			net.minecraft.structure.PoolStructurePiece pp = (net.minecraft.structure.PoolStructurePiece) p;
+			java.util.regex.Matcher m = TEMPLATE.matcher(Layouts.pieceName(p));
+			if (!m.find()) continue;
+			net.minecraft.structure.Structure template = server.getStructureManager().getStructureOrBlank(new Identifier(m.group(1)));
+			net.minecraft.structure.StructurePlacementData data = new net.minecraft.structure.StructurePlacementData().setRotation(pp.getRotation());
+			for (net.minecraft.block.Block container : new net.minecraft.block.Block[]{Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL}) {
+				for (net.minecraft.structure.Structure.StructureBlockInfo info : template.getInfosForBlock(pp.getPos(), data, container, true)) {
+					owners.put(info.pos, m.group(1));
+				}
+			}
+		}
+		return owners;
+	}
+
+	/** Generates every chunk the box touches up to decoration (chests and their loot seeds exist by then). */
+	private static List<Chunk> chunks(ServerWorld world, BlockBox box) {
+		List<ChunkPos> pos = new ArrayList<>();
+		for (int x = box.minX >> 4; x <= box.maxX >> 4; x++) {
+			for (int z = box.minZ >> 4; z <= box.maxZ >> 4; z++) pos.add(new ChunkPos(x, z));
+		}
+		return load(world, pos, ChunkStatus.FEATURES);
+	}
+
+	/** Requests all chunks at once and pumps the server's chunk tasks until they are done, so generation runs in parallel. */
+	static List<Chunk> load(ServerWorld world, List<ChunkPos> positions, ChunkStatus status) {
+		net.minecraft.server.world.ServerChunkManager manager = world.getChunkManager();
+		List<java.util.concurrent.CompletableFuture<com.mojang.datafixers.util.Either<Chunk, net.minecraft.server.world.ChunkHolder.Unloaded>>> futures = new ArrayList<>();
+		for (ChunkPos p : positions) futures.add(((dev.rankedfsg.mixin.ServerChunkManagerInvoker) manager).rankedfsg$getChunkFuture(p.x, p.z, status, true));
+		java.util.concurrent.CompletableFuture<Void> all = java.util.concurrent.CompletableFuture.allOf(futures.toArray(new java.util.concurrent.CompletableFuture[0]));
+		while (!all.isDone()) {
+			if (!manager.executeQueuedTasks()) java.util.concurrent.locks.LockSupport.parkNanos(200_000);
+		}
+		List<Chunk> out = new ArrayList<>();
+		for (int i = 0; i < futures.size(); i++) {
+			ChunkPos p = positions.get(i);
+			out.add(futures.get(i).join().left().orElseThrow(() -> new IllegalStateException("Probe chunk " + p + " did not load")));
+		}
+		return out;
+	}
+
+	private static Iterable<BlockEntity> blockEntities(Chunk chunk) {
+		List<BlockEntity> out = new ArrayList<>();
+		for (BlockPos p : chunk.getBlockEntityPositions()) {
+			BlockEntity be = chunk.getBlockEntity(p);
+			if (be != null) out.add(be);
+		}
+		return out;
+	}
+
+	/** What a player gets on opening it: the chest's own loot table and stored loot seed, luck 0. */
+	private static List<ItemStack> roll(MinecraftServer server, ServerWorld world, BlockEntity be) {
+		if (!(be instanceof LootableContainerBlockEntity)) return new ArrayList<>();
+		LootableContainerBlockEntityAccessor a = (LootableContainerBlockEntityAccessor) be;
+		if (a.rankedfsg$getLootTableId() == null) return new ArrayList<>();
+		return server.getLootManager().getTable(a.rankedfsg$getLootTableId()).generateLoot(new LootContext.Builder(world)
+			.parameter(LootContextParameters.POSITION, be.getPos())
+			.random(a.rankedfsg$getLootTableSeed())
+			.build(LootContextTypes.CHEST));
+	}
+
+	private static int countBlocks(Chunk chunk, BlockBox box, BlockState state) {
+		int n = 0;
+		ChunkPos cp = chunk.getPos();
+		BlockPos.Mutable m = new BlockPos.Mutable();
+		for (int x = Math.max(box.minX, cp.getStartX()); x <= Math.min(box.maxX, cp.getEndX()); x++) {
+			for (int z = Math.max(box.minZ, cp.getStartZ()); z <= Math.min(box.maxZ, cp.getEndZ()); z++) {
+				for (int y = Math.max(box.minY, 0); y <= Math.min(box.maxY, 255); y++) {
+					if (chunk.getBlockState(m.set(x, y, z)) == state) n++;
+				}
+			}
+		}
+		return n;
+	}
+
+	static int iron(List<ItemStack> items) {
+		return count(items, Items.IRON_INGOT) + count(items, Items.IRON_BLOCK) * 9 + count(items, Items.IRON_NUGGET) / 9;
+	}
+
+	static int count(List<ItemStack> items, Item item) {
+		int n = 0;
+		for (ItemStack s : items) if (s.getItem() == item) n += s.getCount();
+		return n;
+	}
+}
