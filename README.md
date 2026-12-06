@@ -21,8 +21,8 @@ Fabric Loader 0.14+ on Minecraft 1.16.1. Drop `ranked-fsg-<version>.jar` into `m
 
 - **Singleplayer:** install [Atum](https://github.com/contariaa/atum) 2.7 or newer (and SpeedrunAPI). The diamond
   boots button to the right of Singleplayer starts a run with Ranked-filtered seeds; Atum's gold boots button on the
-  left keeps giving normal seeds. In a Ranked run, Atum's reset hotkey makes the next filtered world, and Save and
-  Quit goes back to the title screen.
+  left keeps giving normal seeds. In a Ranked run, Atum's reset hotkey or the diamond boots button next to Save and
+  Quit to Title in the pause menu makes the next filtered world, and Save and Quit goes back to the title screen.
 - **Co-op, hosted from singleplayer:** the host adds [e4mc Retro](https://modrinth.com/mod/e4mc-retro), clicks
   Open to LAN and shares the address it prints. Friends join with plain 1.16.1.
 - **Co-op, dedicated server:** put the mod on the server and leave `level-seed` blank; a new world gets a filtered

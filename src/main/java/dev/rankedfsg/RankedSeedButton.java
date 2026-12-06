@@ -7,7 +7,7 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.text.LiteralText;
 import net.minecraft.util.Identifier;
 
-/** Title screen button right of Singleplayer, styled like Atum's (an item icon on a 20x20 button): Ranked-seed run. */
+/** Button styled like Atum's (an item icon on a 20x20 button): right of Singleplayer it starts a Ranked-seed run, in the pause menu it resets to the next Ranked seed. */
 public final class RankedSeedButton extends ButtonWidget {
 	private static final Identifier ICON = new Identifier("textures/item/diamond_boots.png");
 	private final TextRenderer textRenderer;

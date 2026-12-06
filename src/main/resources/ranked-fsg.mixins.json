@@ -39,6 +39,7 @@
     "SurfaceChunkGeneratorAccessor"
   ],
   "client": [
+    "GameMenuScreenMixin",
     "GeneratorOptionsClientMixin",
     "MinecraftClientMixin",
     "TitleScreenMixin"

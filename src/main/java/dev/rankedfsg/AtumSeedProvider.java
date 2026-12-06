@@ -33,6 +33,11 @@ public final class AtumSeedProvider implements SeedProvider {
 		return SeedSearch.start(RankedFsg.threads);
 	}
 
+	/** An Atum run with Ranked seeds is going on (the pause menu then offers the next Ranked seed). */
+	public static boolean isFilteredRun() {
+		return filtered && Atum.isRunning();
+	}
+
 	/** Ranked button on the title screen: start an Atum run with filtered seeds. */
 	public static void startFilteredRun() {
 		filtered = true;
@@ -100,6 +105,14 @@ public final class AtumSeedProvider implements SeedProvider {
 							Thread.sleep(15_000);
 							RankedFsg.LOG.info("dev quit test: screen after Save and Quit = {}, in world = {}", client.currentScreen, client.player != null);
 							devScreenshot(client, "rankedfsg-after-quit.png");
+						} else if (isFilteredRun()) {
+							// next seed from the pause menu's Ranked button, like a player would
+							client.execute(() -> client.openScreen(new net.minecraft.client.gui.screen.GameMenuScreen(true)));
+							Thread.sleep(1500);
+							devScreenshot(client, "rankedfsg-pause.png");
+							Thread.sleep(500);
+							client.execute(() -> ((RankedSeedButton) client.currentScreen.children().stream().filter(c -> c instanceof RankedSeedButton)
+								.findFirst().orElseThrow(() -> new IllegalStateException("no Ranked button in the pause menu"))).onPress());
 						} else {
 							client.execute(Atum::scheduleReset);
 						}
