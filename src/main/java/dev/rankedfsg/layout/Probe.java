@@ -64,12 +64,67 @@ public final class Probe {
 
 	private Probe() {}
 
-	/** Overworld rules needing placed blocks (villages only). @return null if they pass, else the failed rule. */
+	/** Overworld rules needing placed blocks (villages, ruined portals). @return null if they pass, else the failed rule. */
 	public static String checkOverworld(MinecraftServer server, long seed) throws IOException {
 		WorldPlans.Plan plan = WorldPlans.get(seed);
-		if (plan.type != RankedFilter.OverworldType.VILLAGE) return null; // other starts are fully checked in the filter
+		if (plan.type != RankedFilter.OverworldType.VILLAGE && plan.type != RankedFilter.OverworldType.RUINED_PORTAL) return null; // fully checked in the filter
 		return inProbeWorld(server, seed, World.OVERWORLD, DimensionType.OVERWORLD_REGISTRY_KEY, DimensionOptions.OVERWORLD,
-			w -> checkVillage(server, w, plan));
+			w -> plan.type == RankedFilter.OverworldType.VILLAGE ? checkVillage(server, w, plan) : checkRuinedPortal(server, w, plan));
+	}
+
+	// ---------------------------------------------------------------- ruined portal
+
+	/**
+	 * Ranked ruined portal, on the real blocks (the filter's library guesses the frame and loot): a chest; a 2x3 portal
+	 * frame without crying obsidian (it can't be part of a portal or be mined) finished with chest obsidian, or with a
+	 * bucket on lava nearby; a light; 18+ iron nuggets left after crafting what is missing.
+	 */
+	static String checkRuinedPortal(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
+		StructureStart<?> start = world.getChunk(plan.structureChunkX, plan.structureChunkZ, ChunkStatus.STRUCTURE_STARTS)
+			.getStructureStart(StructureFeature.RUINED_PORTAL);
+		if (start == null || !start.hasChildren()) return "ruined portal did not generate";
+		BlockBox box = start.getBoundingBox();
+		int reach = 8; // lava this close counts for a bucket enter
+		List<ChunkPos> chunks = new ArrayList<>();
+		for (int cx = (box.minX - reach) >> 4; cx <= (box.maxX + reach) >> 4; cx++)
+			for (int cz = (box.minZ - reach) >> 4; cz <= (box.maxZ + reach) >> 4; cz++) chunks.add(new ChunkPos(cx, cz));
+		List<ItemStack> loot = new ArrayList<>();
+		boolean chest = false;
+		java.util.Map<Long, Chunk> loaded = new java.util.HashMap<>();
+		for (Chunk chunk : load(world, chunks, ChunkStatus.FEATURES)) {
+			loaded.put(chunk.getPos().toLong(), chunk);
+			for (BlockEntity be : blockEntities(chunk)) {
+				if (!box.contains(be.getPos()) || !(be instanceof LootableContainerBlockEntity)) continue;
+				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
+				if (table == null || !table.getPath().contains("ruined_portal")) continue;
+				chest = true;
+				loot.addAll(roll(server, world, be));
+			}
+		}
+		if (!chest) return "ruined portal has no chest";
+		// read the generated chunks directly: the world would load them fully first
+		java.util.function.Function<BlockPos, BlockState> blocks = pos -> {
+			Chunk c = loaded.get(ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4));
+			return c == null ? Blocks.AIR.getDefaultState() : c.getBlockState(pos);
+		};
+
+		int missing = PortalFrame.missingObsidian(blocks, box);
+		if (missing < 0) return "ruined portal frame can't be finished (crying obsidian)";
+		int nuggets = count(loot, Items.IRON_NUGGET), cost = 0;
+		boolean light = count(loot, Items.FLINT_AND_STEEL) > 0 || count(loot, Items.FIRE_CHARGE) > 0;
+		if (!light) {
+			if (count(loot, Items.FLINT) == 0) return "ruined portal has no light";
+			cost += 9; // flint and steel
+		}
+		int obsidian = count(loot, Items.OBSIDIAN);
+		if (obsidian < missing) {
+			int lava = PortalFrame.lavaSources(blocks, box, reach);
+			if (lava < missing - obsidian) return "ruined portal needs " + missing + " obsidian: chest has " + obsidian + ", " + lava + " lava nearby";
+			cost += 27; // bucket
+		}
+		if (nuggets < 18 + cost) return "ruined portal chest: " + nuggets + " iron nuggets, needs " + (18 + cost);
+		if (Boolean.getBoolean("rankedfsg.audit")) RankedFsg.LOG.info("probe ruined portal: {} obsidian missing, chest {} obsidian, {} nuggets", missing, obsidian, nuggets);
+		return null;
 	}
 
 	/** Bastion chests, stables gaps and Nether open terrain. @return null if they pass, else the failed rule. */

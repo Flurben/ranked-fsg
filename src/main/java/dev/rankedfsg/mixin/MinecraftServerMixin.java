@@ -24,10 +24,13 @@ public abstract class MinecraftServerMixin {
 	 * Before a filtered world is created: check the rules that need placed blocks (village and bastion chests,
 	 * stables gaps, Nether open terrain) in throwaway probe worlds, and move to the next filtered seed until one passes.
 	 */
+	private boolean rankedfsg$newWorld;
+
 	@Inject(method = "createWorlds", at = @At("HEAD"))
 	private void rankedfsg$verifySeed(WorldGenerationProgressListener listener, CallbackInfo ci) {
 		MinecraftServer server = (MinecraftServer) (Object) this;
-		if (server.getSaveProperties().getMainWorldProperties().isInitialized()) return; // existing world
+		rankedfsg$newWorld = !server.getSaveProperties().getMainWorldProperties().isInitialized();
+		if (!rankedfsg$newWorld) return; // existing world
 		if (!(server.getSaveProperties() instanceof LevelProperties)) return;
 		long started = System.currentTimeMillis();
 		boolean overworldOk = false;
@@ -69,6 +72,7 @@ public abstract class MinecraftServerMixin {
 	@Inject(method = "createWorlds", at = @At("TAIL"))
 	private void rankedfsg$syncPlan(WorldGenerationProgressListener listener, CallbackInfo ci) {
 		WorldPlans.sync(((MinecraftServer) (Object) this).getWorld(World.OVERWORLD));
+		if (rankedfsg$newWorld) dev.rankedfsg.LavaPool.placeAll(((MinecraftServer) (Object) this).getWorld(World.OVERWORLD));
 		if (Boolean.getBoolean("rankedfsg.audit")) { // dev check: load every mixin target now so a broken hook fails loudly
 			org.spongepowered.asm.mixin.MixinEnvironment.getCurrentEnvironment().audit();
 			RankedFsg.LOG.info("Mixin audit passed");

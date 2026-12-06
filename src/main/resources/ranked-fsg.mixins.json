@@ -6,7 +6,6 @@
   "mixins": [
     "AbstractBlockMixin",
     "AbstractTraderEntityMixin",
-    "ChunkGeneratorMixin",
     "DimensionTypeMixin",
     "DrownedEntityMixin",
     "DungeonFeatureMixin",
@@ -17,7 +16,6 @@
     "EyeOfEnderEntityMixin",
     "GeneratorOptionsMixin",
     "HoldingPatternPhaseMixin",
-    "LakeFeatureMixin",
     "LevelPropertiesAccessor",
     "LivingEntityMixin",
     "LootableContainerBlockEntityAccessor",
