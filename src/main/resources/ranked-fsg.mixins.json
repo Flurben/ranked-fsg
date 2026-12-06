@@ -39,7 +39,9 @@
     "SurfaceChunkGeneratorAccessor"
   ],
   "client": [
-    "GeneratorOptionsClientMixin"
+    "GeneratorOptionsClientMixin",
+    "MinecraftClientMixin",
+    "TitleScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

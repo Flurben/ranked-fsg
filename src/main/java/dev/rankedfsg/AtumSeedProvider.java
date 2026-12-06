@@ -16,8 +16,12 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Atum 2.7+ seed provider. Atum asks once per reset and shows the waiting screen until the future completes; the
  * next seed starts searching as soon as the current one is handed out, so resets are usually instant.
+ * Atum lets a mod set the provider only once, so this one stays registered and has two modes: filtered seeds for a
+ * run started with the Ranked button, Atum's own provider for a run started with Atum's button.
  */
-final class AtumSeedProvider implements SeedProvider {
+public final class AtumSeedProvider implements SeedProvider {
+	private static volatile boolean filtered; // this run uses Ranked seeds; chosen on the title screen
+	private final SeedProvider atumDefault = Atum.getSeedProvider(); // read before ours replaces it
 	private CompletableFuture<RankedFilter.Result> next; // started on first use, once the game has fully loaded
 	// where the running search started, for the waiting screen's stats
 	private volatile long searchStartMs, searchStartStructure, searchStartFull;
@@ -27,6 +31,25 @@ final class AtumSeedProvider implements SeedProvider {
 		searchStartStructure = RankedFilter.STRUCTURE_SEEDS.sum();
 		searchStartFull = RankedFilter.FULL_SEEDS.sum();
 		return SeedSearch.start(RankedFsg.threads);
+	}
+
+	/** Ranked button on the title screen: start an Atum run with filtered seeds. */
+	public static void startFilteredRun() {
+		filtered = true;
+		Atum.scheduleReset();
+	}
+
+	/**
+	 * Title screen about to open, before its init where Atum decides to reset again: leaving a Ranked run normally
+	 * ends it and stays on the title screen, like Atum's Hotkey Only Mode; Atum's reset hotkey still resets.
+	 */
+	public static void beforeTitleScreen() {
+		if (filtered && Atum.isRunning() && !Atum.isResetScheduled()) Atum.stopRunning();
+	}
+
+	/** Title screen opened: a run that ended goes back to Atum's own seeds unless the Ranked button is used again. */
+	public static void onTitleScreen() {
+		if (!Atum.isRunning()) filtered = false;
 	}
 
 	static void register() {
@@ -44,9 +67,13 @@ final class AtumSeedProvider implements SeedProvider {
 			try {
 				while (left > 0) {
 					Thread.sleep(1000);
-					if (client.currentScreen instanceof TitleScreen && left == resets) {
+					if (client.currentScreen instanceof TitleScreen && client.getOverlay() == null && left == resets) {
 						left--;
-						client.execute(Atum::createNewWorld);
+						Thread.sleep(2000); // let the title screen fade in, then keep a screenshot of it
+						devScreenshot(client, "rankedfsg-title.png");
+						Thread.sleep(500);
+						// -Drankedfsg.autoreset.atum=true starts with Atum's own button instead (normal seeds)
+						client.execute(Boolean.getBoolean("rankedfsg.autoreset.atum") ? Atum::scheduleReset : AtumSeedProvider::startFilteredRun);
 					} else if (client.player == null) {
 						inWorldSince = 0;
 					} else if (inWorldSince == 0) {
@@ -54,7 +81,19 @@ final class AtumSeedProvider implements SeedProvider {
 					} else if (System.currentTimeMillis() - inWorldSince > 10_000) {
 						left--;
 						inWorldSince = 0;
-						client.execute(Atum::scheduleReset);
+						if (left == 0 && Boolean.getBoolean("rankedfsg.autoreset.quit")) {
+							// last step: Save and Quit like the pause menu, then check where we land
+							client.execute(() -> {
+								client.world.disconnect();
+								client.disconnect(new net.minecraft.client.gui.screen.SaveLevelScreen(new net.minecraft.text.TranslatableText("menu.savingLevel")));
+								client.openScreen(new TitleScreen());
+							});
+							Thread.sleep(15_000);
+							RankedFsg.LOG.info("dev quit test: screen after Save and Quit = {}, in world = {}", client.currentScreen, client.player != null);
+							devScreenshot(client, "rankedfsg-after-quit.png");
+						} else {
+							client.execute(Atum::scheduleReset);
+						}
 					}
 				}
 			} catch (InterruptedException ignored) {
@@ -64,8 +103,14 @@ final class AtumSeedProvider implements SeedProvider {
 		t.start();
 	}
 
+	private static void devScreenshot(MinecraftClient client, String name) {
+		client.execute(() -> net.minecraft.client.util.ScreenshotUtils.saveScreenshot(client.runDirectory, name,
+			client.getWindow().getFramebufferWidth(), client.getWindow().getFramebufferHeight(), client.getFramebuffer(), msg -> {}));
+	}
+
 	@Override
 	public synchronized CompletableFuture<String> requestSeed() {
+		if (!filtered) return atumDefault.requestSeed();
 		if (next == null) {
 			RankedFsg.ensureStructureChecks();
 			next = startSearch();
@@ -81,12 +126,22 @@ final class AtumSeedProvider implements SeedProvider {
 	}
 
 	@Override
+	public boolean shouldShowSeed() {
+		return filtered ? SeedProvider.super.shouldShowSeed() : atumDefault.shouldShowSeed();
+	}
+
+	@Override
 	public void onFail(Throwable t) {
+		if (!filtered) {
+			atumDefault.onFail(t);
+			return;
+		}
 		RankedFsg.LOG.error("Ranked seed search failed", t);
 	}
 
 	@Override
 	public Optional<AtumWaitingScreen> getWaitingScreen() {
+		if (!filtered) return atumDefault.getWaitingScreen();
 		return Optional.of(new AtumWaitingScreen(new LiteralText("Finding Ranked seed")) {
 			@Override
 			public boolean shouldCloseOnEsc() {

@@ -64,7 +64,11 @@ loom {
             if (project.hasProperty("seedType")) vmArg "-Drankedfsg.type=${project.seedType}"
         }
         // ./gradlew runClient -Pautoreset=N: Atum resets N times on its own (dev testing)
-        client { if (project.hasProperty("autoreset")) vmArg "-Drankedfsg.autoreset=${project.autoreset}" }
+        client {
+            if (project.hasProperty("autoreset")) vmArg "-Drankedfsg.autoreset=${project.autoreset}"
+            if (project.hasProperty("atumSeeds")) vmArg "-Drankedfsg.autoreset.atum=true" // start via Atum's own button
+            if (project.hasProperty("quitTest")) vmArg "-Drankedfsg.autoreset.quit=true" // end with Save and Quit
+        }
     }
 }
 
