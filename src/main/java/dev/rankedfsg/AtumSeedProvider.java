@@ -81,6 +81,15 @@ public final class AtumSeedProvider implements SeedProvider {
 					} else if (System.currentTimeMillis() - inWorldSince > 10_000) {
 						left--;
 						inWorldSince = 0;
+						// what Atum's F3 lines read (it crashed on a null seed text after a reroll)
+						client.execute(() -> { // reflection: AtumConfig's type needs SpeedrunAPI, not on the compile classpath
+							try {
+								Object config = Atum.class.getField("config").get(null);
+								RankedFsg.LOG.info("dev F3 check: {}", config.getClass().getMethod("getDebugText").invoke(config));
+							} catch (ReflectiveOperationException e) {
+								RankedFsg.LOG.error("dev F3 check failed", e);
+							}
+						});
 						if (left == 0 && Boolean.getBoolean("rankedfsg.autoreset.quit")) {
 							// last step: Save and Quit like the pause menu, then check where we land
 							client.execute(() -> {

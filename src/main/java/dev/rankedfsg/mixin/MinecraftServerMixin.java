@@ -58,9 +58,10 @@ public abstract class MinecraftServerMixin {
 			RankedFilter.Result next = SeedSearch.reroll(RankedFsg.threads, result, !netherFailed, netherFailed).join();
 			WorldPlans.register(next);
 			RankedFsg.LOG.info("Filtered seed: {}", next);
-			((LevelPropertiesAccessor) server.getSaveProperties()).rankedfsg$setGeneratorOptions(new GeneratorOptions(next.seed,
-				options.shouldGenerateStructures(), options.hasBonusChest(),
-				GeneratorOptions.method_28608(DimensionType.method_28517(next.seed), GeneratorOptions.createOverworldGenerator(next.seed))));
+			GeneratorOptions rerolled = new GeneratorOptions(next.seed, options.shouldGenerateStructures(), options.hasBonusChest(),
+				GeneratorOptions.method_28608(DimensionType.method_28517(next.seed), GeneratorOptions.createOverworldGenerator(next.seed)));
+			dev.rankedfsg.AtumCompat.copySeedString(options, rerolled, next.seed);
+			((LevelPropertiesAccessor) server.getSaveProperties()).rankedfsg$setGeneratorOptions(rerolled);
 		}
 		RankedFsg.LOG.warn("No seed passed the placed-block checks after {} tries; using the last one", MAX_REROLLS);
 	}
