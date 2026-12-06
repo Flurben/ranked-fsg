@@ -19,7 +19,7 @@ rebuilt from its public documentation.
 
 Fabric Loader 0.14+ on Minecraft 1.16.1. Drop `ranked-fsg-<version>.jar` into `mods/`.
 
-- **Singleplayer:** install [Atum](https://github.com/contariaa/atum) (and its dependencies). Atum's reset creates
+- **Singleplayer:** install [Atum](https://github.com/contariaa/atum) 2.7 or newer (and SpeedrunAPI). Atum's reset creates
   each new world with a filtered seed.
 - **Co-op, hosted from singleplayer:** the host adds [e4mc Retro](https://modrinth.com/mod/e4mc-retro), clicks
   Open to LAN and shares the address it prints. Friends join with plain 1.16.1.
@@ -39,4 +39,5 @@ Fabric Loader 0.14+ on Minecraft 1.16.1. Drop `ranked-fsg-<version>.jar` into `m
 ## Building
 
 JDK 17: `./gradlew build` puts the jar in `build/libs/`. `./gradlew benchFilter -Pcount=10` times the seed search.
-For `runClient` with Atum, put the SpeedrunAPI jar in `devmods/` (see `build.gradle`).
+For `runClient` with Atum, put the SpeedrunAPI 2.1+ jar in `devmods/` (see `build.gradle`); any other mod jars in
+`devmods/` load too. `./gradlew runClient -Pautoreset=3` makes Atum reset three times on its own.

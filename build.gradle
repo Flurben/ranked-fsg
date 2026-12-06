@@ -27,15 +27,15 @@ dependencies {
     }
 
     // Atum's SeedProvider API (singleplayer auto-reset). Optional at runtime: only used when Atum is installed.
-    modCompileOnly("com.github.contariaa:atum:v2.5") { transitive = false }
+    modCompileOnly("com.github.contariaa:atum:v2.7.1-1.16-1.16.1") { transitive = false }
 
     // Dev client only (never shipped): Atum for filtered singleplayer worlds. Atum needs SpeedrunAPI, which isn't on
     // a maven: drop its jar (github.com/contariaa/SpeedrunAPI releases) into devmods/. Skipped for runServer because
     // SpeedrunAPI is client-only.
     if (!gradle.startParameter.taskNames.any { it.contains("runServer") }) {
-        modLocalRuntime("com.github.contariaa:atum:v2.5") { transitive = false }
+        modLocalRuntime("com.github.contariaa:atum:v2.7.1-1.16-1.16.1") { transitive = false }
         modLocalRuntime("net.fabricmc.fabric-api:fabric-api:0.18.0+build.387-1.16.1") { exclude group: "net.fabricmc", module: "fabric-loader" }
-        modLocalRuntime(fileTree("devmods") { include "*.jar" })
+        modLocalRuntime(fileTree("devmods") { include "**/*.jar" })
     }
 }
 
@@ -59,6 +59,8 @@ java {
 loom {
     runs {
         server { vmArg "-Drankedfsg.audit=true" }
+        // ./gradlew runClient -Pautoreset=N: Atum resets N times on its own (dev testing)
+        client { if (project.hasProperty("autoreset")) vmArg "-Drankedfsg.autoreset=${project.autoreset}" }
     }
 }
 
