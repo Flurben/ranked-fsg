@@ -19,6 +19,15 @@ import java.util.concurrent.CompletableFuture;
  */
 final class AtumSeedProvider implements SeedProvider {
 	private CompletableFuture<RankedFilter.Result> next; // started on first use, once the game has fully loaded
+	// where the running search started, for the waiting screen's stats
+	private volatile long searchStartMs, searchStartStructure, searchStartFull;
+
+	private CompletableFuture<RankedFilter.Result> startSearch() {
+		searchStartMs = System.currentTimeMillis();
+		searchStartStructure = RankedFilter.STRUCTURE_SEEDS.sum();
+		searchStartFull = RankedFilter.FULL_SEEDS.sum();
+		return SeedSearch.start(RankedFsg.threads);
+	}
 
 	static void register() {
 		Atum.setSeedProvider(new AtumSeedProvider());
@@ -59,11 +68,11 @@ final class AtumSeedProvider implements SeedProvider {
 	public synchronized CompletableFuture<String> requestSeed() {
 		if (next == null) {
 			RankedFsg.ensureStructureChecks();
-			next = SeedSearch.start(RankedFsg.threads);
+			next = startSearch();
 		}
 		CompletableFuture<RankedFilter.Result> current = next;
 		// search the following seed once this one is done (also after a failure), never two at once
-		next = current.handle((r, e) -> null).thenCompose(v -> SeedSearch.start(RankedFsg.threads));
+		next = current.handle((r, e) -> null).thenCompose(v -> startSearch());
 		return current.thenApply(r -> {
 			WorldPlans.register(r); // before Atum creates the world with this seed
 			RankedFsg.LOG.info("Filtered seed: {}", r);
@@ -87,7 +96,21 @@ final class AtumSeedProvider implements SeedProvider {
 			@Override
 			public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
 				this.renderBackground(matrices);
-				this.drawCenteredString(matrices, this.textRenderer, "Finding a Ranked-filtered seed... (Esc to cancel)", this.width / 2, this.height / 2, 0xFFFFFF);
+				double secs = Math.max(0.001, (System.currentTimeMillis() - searchStartMs) / 1000.0);
+				long structure = RankedFilter.STRUCTURE_SEEDS.sum() - searchStartStructure;
+				long full = RankedFilter.FULL_SEEDS.sum() - searchStartFull;
+				String[] lines = {
+					"Finding a Ranked-filtered seed... (Esc to cancel)",
+					"",
+					String.format("Structure seeds checked: %,d (%,.0f/s)", structure, structure / secs),
+					String.format("Full seeds checked: %,d (%,.0f/s)", full, full / secs),
+					String.format("Time: %.1f s on %d threads", secs, RankedFsg.threads),
+				};
+				int y = this.height / 2 - lines.length * 6;
+				for (String line : lines) {
+					this.drawCenteredString(matrices, this.textRenderer, line, this.width / 2, y, line == lines[0] ? 0xFFFFFF : 0xA0A0A0);
+					y += 12;
+				}
 				super.render(matrices, mouseX, mouseY, delta);
 			}
 		});

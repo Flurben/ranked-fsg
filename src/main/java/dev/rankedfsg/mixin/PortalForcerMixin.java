@@ -43,7 +43,8 @@ public abstract class PortalForcerMixin {
 			for (int yy = 31; yy <= 64 && buried; yy++) buried = this.world.getBlockState(new BlockPos(x, yy, z)).isSolidBlock(this.world, new BlockPos(x, yy, z));
 			if (buried) y = 30;
 		} else if (this.world.getRegistryKey() == World.OVERWORLD && entity.getY() >= 48 && RankedRng.firstOverworldPortal(this.world)) {
-			y = this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
+			// getChunk loads the chunk first; World.getTopY returns 0 for a chunk that isn't loaded yet (portal at bedrock)
+			y = this.world.getChunk(x >> 4, z >> 4).sampleHeightmap(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15) + 1;
 		} else {
 			return;
 		}
