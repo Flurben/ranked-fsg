@@ -2,7 +2,9 @@ package dev.rankedfsg;
 
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
-import net.minecraft.fluid.Fluids;
+import net.minecraft.structure.PoolStructurePiece;
+import net.minecraft.structure.StructurePiece;
+import net.minecraft.tag.FluidTags;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
 import net.minecraft.world.ChunkRegion;
@@ -19,15 +21,31 @@ import java.util.Random;
 public final class LavaPool {
 	private LavaPool() {}
 
-	/** Places a pool somewhere in the region's centre chunk; returns its origin (the lake's lowest corner). */
+	/**
+	 * Places a pool around the region's centre chunk; returns its origin (the lake's lowest corner). Prefers a spot
+	 * clear of water and village buildings, then the one clear of village buildings touching the least water (its walls
+	 * then hold the water back).
+	 */
 	public static BlockPos place(ChunkRegion region, StructureAccessor structures, Random random) {
 		int cx = region.getCenterChunkX() << 4, cz = region.getCenterChunkZ() << 4;
-		BlockPos origin = null;
-		for (int attempt = 0; attempt < 16; attempt++) {
-			// x/z offsets below 8 keep the 16x16 lake inside the chunks this region may write to
-			origin = origin(region, cx + random.nextInt(8), cz + random.nextInt(8));
-			if (origin != null && !touchesWater(region, origin) && !inVillage(structures, origin)) break;
+		BlockPos clear = null, leastWet = null, any = null;
+		int wet = 0, village = 0, leastWater = Integer.MAX_VALUE;
+		for (int attempt = 0; attempt < 24 && clear == null; attempt++) {
+			// origins from 15 blocks before the chunk to its middle: the lake and the 1-block ring the checks read stay
+			// in the 3x3 chunks around this one; farther chunks have no structure references yet (that read throws)
+			BlockPos o = origin(region, cx - 15 + random.nextInt(23), cz - 15 + random.nextInt(23));
+			if (o == null) continue;
+			int water = water(region, o);
+			boolean v = inVillage(structures, o);
+			if (water == 0 && !v) clear = o;
+			if (water > 0) wet++;
+			if (v) village++;
+			if (!v && water < leastWater) { leastWater = water; leastWet = o; }
+			if (any == null) any = o;
 		}
+		BlockPos origin = clear != null ? clear : leastWet != null ? leastWet : any;
+		if (clear == null && Boolean.getBoolean("rankedfsg.audit"))
+			RankedFsg.LOG.info("lava pool: no clear spot around chunk {},{} ({} next to water, {} in the village); placed touching {} water", cx >> 4, cz >> 4, wet, village, leastWater);
 		if (origin == null) origin = new BlockPos(cx, Math.max(5, region.getTopY(Heightmap.Type.WORLD_SURFACE_WG, cx, cz) - 4), cz);
 		build(region, origin, random);
 		return origin;
@@ -40,23 +58,29 @@ public final class LavaPool {
 		return pos.getY() <= 4 ? null : pos.down(4);
 	}
 
-	private static boolean touchesWater(ChunkRegion region, BlockPos origin) {
+	/** Water blocks in and around the lake's box. */
+	private static int water(ChunkRegion region, BlockPos origin) {
+		int n = 0;
 		BlockPos.Mutable m = new BlockPos.Mutable();
 		for (int x = -1; x <= 16; x++) for (int z = -1; z <= 16; z++) for (int y = 0; y < 9; y++) {
-			if (region.getFluidState(m.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z)).getFluid() == Fluids.WATER
-				|| region.getFluidState(m).getFluid() == Fluids.FLOWING_WATER) return true;
+			if (region.getFluidState(m.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z)).isIn(FluidTags.WATER)) n++;
 		}
-		return false;
+		return n;
 	}
 
 	private static boolean inVillage(StructureAccessor structures, BlockPos origin) {
 		int x0 = origin.getX() - 1, z0 = origin.getZ() - 1, x1 = origin.getX() + 16, z1 = origin.getZ() + 16;
 		for (int x : new int[]{x0, x1}) for (int z : new int[]{z0, z1}) {
 			boolean hit = structures.getStructuresWithChildren(ChunkSectionPos.from(new BlockPos(x, origin.getY(), z)), StructureFeature.VILLAGE)
-				.anyMatch(s -> s.getChildren().stream().anyMatch(p -> p.getBoundingBox().intersectsXZ(x0, z0, x1, z1)));
+				.anyMatch(s -> s.getChildren().stream().anyMatch(p -> !street(p) && p.getBoundingBox().intersectsXZ(x0, z0, x1, z1)));
 			if (hit) return true;
 		}
 		return false;
+	}
+
+	/** Street pieces' boxes span mostly open ground; a pool may cut a road but not a building. */
+	private static boolean street(StructurePiece piece) {
+		return piece instanceof PoolStructurePiece && ((PoolStructurePiece) piece).getPoolElement().toString().contains("/streets/");
 	}
 
 	/** LakeFeature's lava lake from {@code origin}, without its checks; a lake wall that would leak becomes stone. */
@@ -80,9 +104,11 @@ public final class LavaPool {
 		for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) for (int y = 0; y < 8; y++) {
 			if (!wall(lake, x, y, z)) continue;
 			BlockPos pos = origin.add(x, y, z);
-			boolean solid = region.getBlockState(pos).getMaterial().isSolid();
+			BlockState state = region.getBlockState(pos);
+			boolean solid = state.getMaterial().isSolid();
 			// vanilla: stone around lava below the surface, half the time above it; here also wherever lava would leak
-			if ((y < 4 && !solid) || ((y < 4 || random.nextBoolean()) && solid)) region.setBlockState(pos, stone, 2);
+			// or water would flow in (only when every spot in the chunk was next to water)
+			if ((y < 4 && !solid) || ((y < 4 || random.nextBoolean()) && solid) || state.getMaterial().isLiquid()) region.setBlockState(pos, stone, 2);
 		}
 	}
 

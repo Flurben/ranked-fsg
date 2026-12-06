@@ -17,6 +17,7 @@
     "EyeOfEnderEntityMixin",
     "GeneratorOptionsMixin",
     "HoldingPatternPhaseMixin",
+    "LakeFeatureMixin",
     "LevelPropertiesAccessor",
     "LivingEntityMixin",
     "LootableContainerBlockEntityAccessor",

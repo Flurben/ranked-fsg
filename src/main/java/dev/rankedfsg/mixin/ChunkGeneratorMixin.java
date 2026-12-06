@@ -24,11 +24,17 @@ public abstract class ChunkGeneratorMixin {
 		WorldPlans.Plan plan = WorldPlans.get(region.getSeed());
 		if (plan == null || region.getWorld().getRegistryKey() != net.minecraft.world.World.OVERWORLD) return;
 		int cx = region.getCenterChunkX(), cz = region.getCenterChunkZ();
-		ChunkPos[] pools = WorldPlans.lavaPoolChunks(region.getSeed(), plan);
+		ChunkPos[] pools = WorldPlans.lavaPoolChunks(region.getSeed(), plan, (ChunkGenerator) (Object) this);
 		for (int i = 0; i < pools.length; i++) {
 			if (pools[i].x != cx || pools[i].z != cz) continue;
 			Random random = new Random(region.getSeed() ^ (i * 0x9E3779B97F4A7C15L));
-			BlockPos placed = LavaPool.place(region, accessor, random);
+			BlockPos placed;
+			try {
+				placed = LavaPool.place(region, accessor, random);
+			} catch (RuntimeException e) { // a failed feature task never completes its chunk, and the server stalls silently
+				RankedFsg.LOG.error("lava pool {} in chunk {},{} failed", i, cx, cz, e);
+				throw e;
+			}
 			if (Boolean.getBoolean("rankedfsg.audit")) RankedFsg.LOG.info("lava pool {}: {}", i, "placed at " + placed.getX() + " " + placed.getY() + " " + placed.getZ() + ", " + Math.round(Math.hypot((placed.getX() >> 4) - plan.structureChunkX, (placed.getZ() >> 4) - plan.structureChunkZ)) + " chunks from the structure, " + exposedLava(region, placed) + " lava blocks open to the sky");
 		}
 	}

@@ -137,6 +137,22 @@ public final class RankedFilter {
 		return null;
 	}
 
+	/** Village starts (that pass the biome check) within {@code chunks} of a chunk; for keeping lava pools out of villages. */
+	public static List<CPos> villagesNear(long seed, int chunkX, int chunkZ, int chunks) {
+		Village v = new Village(V);
+		ChunkRand rand = new ChunkRand();
+		BiomeSource biomes = BiomeSource.of(Dimension.OVERWORLD, V, seed);
+		int sp = v.getSpacing();
+		List<CPos> out = new ArrayList<>();
+		for (int rx = Math.floorDiv(chunkX - chunks, sp); rx <= Math.floorDiv(chunkX + chunks, sp); rx++) {
+			for (int rz = Math.floorDiv(chunkZ - chunks, sp); rz <= Math.floorDiv(chunkZ + chunks, sp); rz++) {
+				CPos p = v.getInRegion(seed, rx, rz, rand);
+				if (p != null && dist(p, chunkX, chunkZ) <= chunks && v.canSpawn(p, biomes)) out.add(p);
+			}
+		}
+		return out;
+	}
+
 	private Object[] tryOverworld(long ss, OverworldType type, Random random) {
 		STRUCTURE_SEEDS.increment();
 		// Structure candidates near 0,0 depend only on the lower 48 bits; biomes, loot and spawn need all 64.

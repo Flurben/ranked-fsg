@@ -4,8 +4,14 @@ import dev.rankedfsg.filter.RankedFilter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.Heightmap;
+import net.minecraft.world.biome.Biome;
+import net.minecraft.world.biome.source.BiomeSource;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.PersistentState;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -98,19 +104,65 @@ public final class WorldPlans {
 		}
 	}
 
-	/** Chunks that get one of Ranked's 3 artificial lava pools: a ring around the village or desert temple. */
-	public static ChunkPos[] lavaPoolChunks(long seed, Plan plan) {
-		double radius;
-		if (plan.type == RankedFilter.OverworldType.VILLAGE) radius = 5; // at the village's edge, so within ~8 chunks of the blacksmith
-		else if (plan.type == RankedFilter.OverworldType.DESERT_TEMPLE) radius = 3;
+	private static final Map<Long, ChunkPos[]> POOL_CHUNKS = new ConcurrentHashMap<>();
+
+	/**
+	 * Chunks that get one of Ranked's 3 artificial lava pools: spread on a ring around the village or desert temple,
+	 * each moved to the nearest chunk clear of river, ocean, beach and swamp biomes, of ground at sea level (a pool
+	 * next to water floods) and of other villages.
+	 */
+	public static ChunkPos[] lavaPoolChunks(long seed, Plan plan, ChunkGenerator generator) {
+		return POOL_CHUNKS.computeIfAbsent(seed, s -> choosePoolChunks(s, plan, generator));
+	}
+
+	private static ChunkPos[] choosePoolChunks(long seed, Plan plan, ChunkGenerator generator) {
+		int radius, min, max; // chunks from the structure: ideal ring, and the disk a pool may move within
+		if (plan.type == RankedFilter.OverworldType.VILLAGE) { radius = 5; min = 3; max = 8; } // ~village edge, near the blacksmith
+		else if (plan.type == RankedFilter.OverworldType.DESERT_TEMPLE) { radius = 3; min = 2; max = 7; }
 		else return new ChunkPos[0];
 		double angle = new java.util.Random(seed ^ 0x1A7AL).nextDouble() * Math.PI * 2;
+		// other villages nearby (a desert temple's neighbour, a second village): their buildings span ~5 chunks
+		List<com.seedfinding.mccore.util.pos.CPos> villages = RankedFilter.villagesNear(seed, plan.structureChunkX, plan.structureChunkZ, max + 6);
+		villages.removeIf(v -> v.getX() == plan.structureChunkX && v.getZ() == plan.structureChunkZ);
 		ChunkPos[] out = new ChunkPos[3];
 		for (int i = 0; i < 3; i++) {
 			double a = angle + i * Math.PI * 2 / 3;
-			out[i] = new ChunkPos(plan.structureChunkX + (int) Math.round(Math.cos(a) * radius),
-				plan.structureChunkZ + (int) Math.round(Math.sin(a) * radius));
+			double ix = plan.structureChunkX + Math.cos(a) * radius, iz = plan.structureChunkZ + Math.sin(a) * radius;
+			// every chunk of the disk, closest to this pool's ideal spot first (a coast can leave a whole side wet)
+			List<ChunkPos> candidates = new ArrayList<>();
+			for (int x = plan.structureChunkX - max; x <= plan.structureChunkX + max; x++) {
+				for (int z = plan.structureChunkZ - max; z <= plan.structureChunkZ + max; z++) {
+					double d = Math.hypot(x - plan.structureChunkX, z - plan.structureChunkZ);
+					if (d >= min && d <= max) candidates.add(new ChunkPos(x, z));
+				}
+			}
+			candidates.sort(java.util.Comparator.comparingDouble(c -> Math.hypot(c.x - ix, c.z - iz)));
+			for (ChunkPos c : candidates) {
+				if (farFromOthers(out, i, c) && villages.stream().noneMatch(v -> Math.hypot(v.getX() - c.x, v.getZ() - c.z) <= 5) && dry(generator, c)) { out[i] = c; break; }
+			}
+			if (out[i] == null) { // nothing dry within reach: LavaPool picks the least wet spot and walls the water off
+				for (ChunkPos c : candidates) if (farFromOthers(out, i, c)) { out[i] = c; break; }
+				if (Boolean.getBoolean("rankedfsg.audit")) dev.rankedfsg.RankedFsg.LOG.info("lava pool {}: no dry chunk clear of villages within {} chunks", i, max);
+			}
 		}
 		return out;
+	}
+
+	/** Pools at least 3 chunks apart, so they stay three separate pools. */
+	private static boolean farFromOthers(ChunkPos[] chosen, int count, ChunkPos c) {
+		for (int j = 0; j < count; j++) if (Math.abs(chosen[j].x - c.x) < 3 && Math.abs(chosen[j].z - c.z) < 3) return false;
+		return true;
+	}
+
+	/** No water biome and no ground at sea level under the area a pool placed from this chunk can cover ({@code LavaPool}: 16 blocks either side). */
+	private static boolean dry(ChunkGenerator generator, ChunkPos c) {
+		BiomeSource biomes = generator.getBiomeSource();
+		for (int dx = -16; dx <= 24; dx += 4) for (int dz = -16; dz <= 24; dz += 4) { // LavaPool's area, on the 4-block biome grid
+			int x = (c.x << 4) + dx, z = (c.z << 4) + dz;
+			Biome.Category cat = biomes.getBiomeForNoiseGen(x >> 2, 0, z >> 2).getCategory();
+			if (cat == Biome.Category.RIVER || cat == Biome.Category.OCEAN || cat == Biome.Category.BEACH || cat == Biome.Category.SWAMP) return false;
+			if (dx % 8 == 0 && dz % 8 == 0 && generator.getHeightOnGround(x, z, Heightmap.Type.OCEAN_FLOOR_WG) <= generator.getSeaLevel()) return false;
+		}
+		return true;
 	}
 }
