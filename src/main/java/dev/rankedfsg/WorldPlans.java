@@ -101,7 +101,7 @@ public final class WorldPlans {
 	/** Chunks that get one of Ranked's 3 artificial lava pools: a ring around the village or desert temple. */
 	public static ChunkPos[] lavaPoolChunks(long seed, Plan plan) {
 		double radius;
-		if (plan.type == RankedFilter.OverworldType.VILLAGE) radius = 6; // just outside a typical village
+		if (plan.type == RankedFilter.OverworldType.VILLAGE) radius = 5; // at the village's edge, so within ~8 chunks of the blacksmith
 		else if (plan.type == RankedFilter.OverworldType.DESERT_TEMPLE) radius = 3;
 		else return new ChunkPos[0];
 		double angle = new java.util.Random(seed ^ 0x1A7AL).nextDouble() * Math.PI * 2;
