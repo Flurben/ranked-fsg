@@ -65,7 +65,55 @@ public final class Layouts implements RankedFilter.StructureChecks {
 	@Override
 	public boolean village(long seed, int chunkX, int chunkZ) {
 		List<String> pieces = pieceNames(start(GeneratorOptions.createOverworldGenerator(seed), StructureFeature.VILLAGE, chunkX, chunkZ, seed));
-		return villageLayoutOk(pieces);
+		return villageLayoutOk(pieces) && villageChestsCanPass(MANAGERS.get(), pieces);
+	}
+
+	/** Village chest loot tables that can hold iron ingots (diamonds and obsidian only come from these too). */
+	static final java.util.Set<String> IRON_TABLES = new java.util.HashSet<>(java.util.Arrays.asList(
+		"minecraft:chests/village/village_weaponsmith", "minecraft:chests/village/village_toolsmith", "minecraft:chests/village/village_armorer"));
+	static final String OBSIDIAN_TABLE = "minecraft:chests/village/village_weaponsmith";
+
+	/**
+	 * What the templates alone decide, before any world exists: the village needs a chest that can hold iron, and a
+	 * taiga village (10+ obsidian) needs a weaponsmith chest. Without this, such villages failed only in the probe.
+	 */
+	static boolean villageChestsCanPass(StructureManager manager, List<String> pieces) {
+		boolean iron = false, obsidian = false, taiga = false;
+		for (String p : pieces) {
+			taiga |= p.contains("village/taiga/");
+			for (String table : template(manager, p).lootTables) {
+				iron |= IRON_TABLES.contains(table);
+				obsidian |= table.equals(OBSIDIAN_TABLE);
+			}
+		}
+		return iron && (!taiga || obsidian);
+	}
+
+	static final java.util.regex.Pattern TEMPLATE = java.util.regex.Pattern.compile("Single\\[Left\\[([^\\]]+)\\]\\]");
+
+	/** Container loot tables and hay bales of one structure template (empty for non-template pieces). */
+	static final class TemplateInfo {
+		final List<String> lootTables = new ArrayList<>();
+		boolean hay;
+	}
+
+	private static final java.util.Map<String, TemplateInfo> TEMPLATES = new java.util.concurrent.ConcurrentHashMap<>();
+
+	static TemplateInfo template(StructureManager manager, String pieceName) {
+		java.util.regex.Matcher m = TEMPLATE.matcher(pieceName);
+		if (!m.find()) return new TemplateInfo();
+		return TEMPLATES.computeIfAbsent(m.group(1), id -> {
+			TemplateInfo info = new TemplateInfo();
+			net.minecraft.structure.Structure t = manager.getStructureOrBlank(new net.minecraft.util.Identifier(id));
+			net.minecraft.structure.StructurePlacementData data = new net.minecraft.structure.StructurePlacementData();
+			for (net.minecraft.block.Block b : new net.minecraft.block.Block[]{net.minecraft.block.Blocks.CHEST, net.minecraft.block.Blocks.TRAPPED_CHEST, net.minecraft.block.Blocks.BARREL}) {
+				for (net.minecraft.structure.Structure.StructureBlockInfo i : t.getInfosForBlock(net.minecraft.util.math.BlockPos.ORIGIN, data, b, true)) {
+					if (i.tag != null && i.tag.contains("LootTable")) info.lootTables.add(i.tag.getString("LootTable"));
+				}
+			}
+			info.hay = !t.getInfosForBlock(net.minecraft.util.math.BlockPos.ORIGIN, data, net.minecraft.block.Blocks.HAY_BLOCK, true).isEmpty();
+			return info;
+		});
 	}
 
 	@Override
@@ -104,7 +152,7 @@ public final class Layouts implements RankedFilter.StructureChecks {
 
 	/** Ranked: villages always have a blacksmith building (weaponsmith, toolsmith or armorer). */
 	public static boolean villageLayoutOk(List<String> pieces) {
-		for (String p : pieces) if (p.contains("weaponsmith") || p.contains("toolsmith") || p.contains("armorer")) return true;
+		for (String p : pieces) if (p.contains("weaponsmith") || p.contains("toolsmith") || p.contains("tool_smith") || p.contains("armorer")) return true;
 		return false;
 	}
 

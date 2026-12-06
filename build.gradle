@@ -58,7 +58,11 @@ java {
 
 loom {
     runs {
-        server { vmArg "-Drankedfsg.audit=true" }
+        server {
+            vmArg "-Drankedfsg.audit=true"
+            // -PseedType=VILLAGE: every new world gets that start type (dev testing)
+            if (project.hasProperty("seedType")) vmArg "-Drankedfsg.type=${project.seedType}"
+        }
         // ./gradlew runClient -Pautoreset=N: Atum resets N times on its own (dev testing)
         client { if (project.hasProperty("autoreset")) vmArg "-Drankedfsg.autoreset=${project.autoreset}" }
     }

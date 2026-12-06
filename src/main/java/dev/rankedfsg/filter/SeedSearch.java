@@ -13,7 +13,9 @@ public final class SeedSearch {
 	}
 
 	public static CompletableFuture<RankedFilter.Result> start(int threads) {
-		return start(threads, RankedFilter.pickType(ThreadLocalRandom.current()), null, true, true);
+		String forced = System.getProperty("rankedfsg.type"); // dev testing only: one start type, e.g. VILLAGE
+		RankedFilter.OverworldType type = forced != null ? RankedFilter.OverworldType.valueOf(forced) : RankedFilter.pickType(ThreadLocalRandom.current());
+		return start(threads, type, null, true, true);
 	}
 
 	/** Searches a new overworld and/or Nether half, keeping the rest of {@code keep} (same seed type). */

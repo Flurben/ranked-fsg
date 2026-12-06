@@ -133,10 +133,19 @@ public final class Probe {
 		if (!Layouts.villageLayoutOk(pieces)) return "village has no blacksmith";
 		boolean taiga = pieces.stream().anyMatch(p -> p.contains("village/taiga/"));
 
+		if (!Layouts.villageChestsCanPass(server.getStructureManager(), pieces)) return "village has no chest that can pass";
+
+		// only chests that can decide the result need generating: the blacksmith chests, plus every chest for food
+		// when no template has hay bales (template hay is placed as-is)
+		boolean hay = pieces.stream().anyMatch(p -> Layouts.template(server.getStructureManager(), p).hay);
+		java.util.Map<BlockPos, String> tables = new java.util.HashMap<>();
+		java.util.Map<BlockPos, String> owners = containerOwners(server, start, tables);
+		java.util.Set<ChunkPos> needed = new java.util.LinkedHashSet<>();
+		owners.keySet().forEach(pos -> {
+			if (!hay || Layouts.IRON_TABLES.contains(tables.get(pos))) needed.add(new ChunkPos(pos));
+		});
 		List<ItemStack> loot = new ArrayList<>();
-		int hay = 0;
-		java.util.Map<BlockPos, String> owners = containerOwners(server, start);
-		for (Chunk chunk : chunks(world, start.getBoundingBox())) {
+		for (Chunk chunk : load(world, new ArrayList<>(needed), ChunkStatus.FEATURES)) {
 			for (BlockEntity be : blockEntities(chunk)) {
 				if (!owners.containsKey(be.getPos())) continue;
 				List<ItemStack> items = roll(server, world, be);
@@ -146,10 +155,9 @@ public final class Probe {
 						owners.get(be.getPos()), iron(items), count(items, Items.DIAMOND), count(items, Items.OBSIDIAN));
 				}
 			}
-			hay += countBlocks(chunk, start.getBoundingBox(), Blocks.HAY_BLOCK.getDefaultState());
 		}
 		int iron = iron(loot), diamonds = count(loot, Items.DIAMOND), obsidian = count(loot, Items.OBSIDIAN);
-		boolean food = hay > 0 || loot.stream().anyMatch(s -> FOOD.contains(s.getItem()));
+		boolean food = hay || loot.stream().anyMatch(s -> FOOD.contains(s.getItem()));
 		if (taiga && obsidian < 10) return "taiga village with " + obsidian + " obsidian";
 		boolean ironOk = iron + 4 >= 7 || diamonds >= 3 || obsidian >= 10;
 		if (!ironOk) return "village chests: " + iron + " iron, " + diamonds + " diamonds, " + obsidian + " obsidian";
@@ -164,6 +172,12 @@ public final class Probe {
 	 * counts); stables good gaps must still hold gold. Then open terrain from the Nether entry to the bastion and
 	 * from the bastion to the fortress.
 	 */
+	/** Ranked counts every housing chest, rampart chests, and the bridge's own chest. */
+	private static boolean countsForBastion(Layouts.BastionType type, String piece, String table) {
+		return type == Layouts.BastionType.HOUSING || piece.contains("/ramparts/")
+			|| (type == Layouts.BastionType.BRIDGE && BRIDGE_CHEST.toString().equals(table));
+	}
+
 	static String checkNether(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
 		StructureStart<?> start = world.getChunk(plan.bastionChunkX, plan.bastionChunkZ, ChunkStatus.STRUCTURE_STARTS)
 			.getStructureStart(StructureFeature.BASTION_REMNANT);
@@ -174,16 +188,25 @@ public final class Probe {
 
 		List<ItemStack> loot = new ArrayList<>();
 		int goodGaps = 0;
-		List<Chunk> chunks = chunks(world, start.getBoundingBox());
-		java.util.Map<BlockPos, String> owners = containerOwners(server, start);
+		// generate only the chunks holding counted chests and stables gaps, not the whole bastion
+		java.util.Map<BlockPos, String> tables = new java.util.HashMap<>();
+		java.util.Map<BlockPos, String> owners = containerOwners(server, start, tables);
+		java.util.Set<ChunkPos> needed = new java.util.LinkedHashSet<>();
+		owners.forEach((pos, piece) -> {
+			if (countsForBastion(type, piece, tables.get(pos))) needed.add(new ChunkPos(pos));
+		});
+		for (StructurePiece p : start.getChildren()) {
+			if (!Layouts.pieceName(p).contains(Layouts.GOOD_GAP)) continue;
+			BlockBox g = p.getBoundingBox();
+			for (int x = g.minX >> 4; x <= g.maxX >> 4; x++) for (int z = g.minZ >> 4; z <= g.maxZ >> 4; z++) needed.add(new ChunkPos(x, z));
+		}
+		List<Chunk> chunks = load(world, new ArrayList<>(needed), ChunkStatus.FEATURES);
 		for (Chunk chunk : chunks) {
 			for (BlockEntity be : blockEntities(chunk)) {
 				String piece = owners.get(be.getPos());
 				if (!(be instanceof LootableContainerBlockEntity) || piece == null) continue;
 				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
-				boolean counts = type == Layouts.BastionType.HOUSING || piece.contains("/ramparts/")
-					|| (type == Layouts.BastionType.BRIDGE && BRIDGE_CHEST.equals(table));
-				if (counts) {
+				if (countsForBastion(type, piece, table == null ? null : table.toString())) {
 					List<ItemStack> items = roll(server, world, be);
 					loot.addAll(items);
 					if (Boolean.getBoolean("rankedfsg.audit")) { // dev: lets a test compare against chests broken in-game
@@ -221,24 +244,29 @@ public final class Probe {
 
 	// ---------------------------------------------------------------- helpers
 
-	private static final java.util.regex.Pattern TEMPLATE = java.util.regex.Pattern.compile("Single\\[Left\\[([^\\]]+)\\]\\]");
 
 	/**
 	 * Container positions each piece's own template places (piece bounding boxes overlap, so a box test cannot tell
 	 * which piece a chest belongs to). Same transform the jigsaw code uses for the template's jigsaw blocks.
 	 */
 	private static java.util.Map<BlockPos, String> containerOwners(MinecraftServer server, StructureStart<?> start) {
+		return containerOwners(server, start, new java.util.HashMap<>());
+	}
+
+	/** @param tables filled with each container's loot table id, as the template sets it */
+	private static java.util.Map<BlockPos, String> containerOwners(MinecraftServer server, StructureStart<?> start, java.util.Map<BlockPos, String> tables) {
 		java.util.Map<BlockPos, String> owners = new java.util.HashMap<>();
 		for (StructurePiece p : start.getChildren()) {
 			if (!(p instanceof net.minecraft.structure.PoolStructurePiece)) continue;
 			net.minecraft.structure.PoolStructurePiece pp = (net.minecraft.structure.PoolStructurePiece) p;
-			java.util.regex.Matcher m = TEMPLATE.matcher(Layouts.pieceName(p));
+			java.util.regex.Matcher m = Layouts.TEMPLATE.matcher(Layouts.pieceName(p));
 			if (!m.find()) continue;
 			net.minecraft.structure.Structure template = server.getStructureManager().getStructureOrBlank(new Identifier(m.group(1)));
 			net.minecraft.structure.StructurePlacementData data = new net.minecraft.structure.StructurePlacementData().setRotation(pp.getRotation());
 			for (net.minecraft.block.Block container : new net.minecraft.block.Block[]{Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL}) {
 				for (net.minecraft.structure.Structure.StructureBlockInfo info : template.getInfosForBlock(pp.getPos(), data, container, true)) {
 					owners.put(info.pos, m.group(1));
+					if (info.tag != null) tables.put(info.pos, info.tag.getString("LootTable"));
 				}
 			}
 		}
@@ -246,14 +274,6 @@ public final class Probe {
 	}
 
 	/** Generates every chunk the box touches up to decoration (chests and their loot seeds exist by then). */
-	private static List<Chunk> chunks(ServerWorld world, BlockBox box) {
-		List<ChunkPos> pos = new ArrayList<>();
-		for (int x = box.minX >> 4; x <= box.maxX >> 4; x++) {
-			for (int z = box.minZ >> 4; z <= box.maxZ >> 4; z++) pos.add(new ChunkPos(x, z));
-		}
-		return load(world, pos, ChunkStatus.FEATURES);
-	}
-
 	/** Requests all chunks at once and pumps the server's chunk tasks until they are done, so generation runs in parallel. */
 	static List<Chunk> load(ServerWorld world, List<ChunkPos> positions, ChunkStatus status) {
 		net.minecraft.server.world.ServerChunkManager manager = world.getChunkManager();
