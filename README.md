@@ -9,7 +9,8 @@ rebuilt from its public documentation.
 - **Filtered seeds** using Ranked's private-room mix: village, shipwreck, desert temple, ruined portal or buried
   treasure start (equally likely), with a bastion and fortress close to the Nether entry. Seeds are searched with the
   [SeedFinding](https://github.com/SeedFinding) libraries and then checked against the real placed blocks (village
-  and bastion layout, chest loot, open Nether terrain) before the world loads. A separate Nether seed is used.
+  and bastion layout, chest loot, ruined portal frames, open Nether terrain) before the world loads. A separate
+  Nether seed is used. Every rule is listed in [docs/FILTER_RULES.md](docs/FILTER_RULES.md).
 - **Ranked worldgen tweaks:** lava pools near village/desert-temple starts, no dungeons/ocean ruins/mineshafts near
   spawn, the same eye pattern in every stronghold. Ocean starts are filtered for nearby magma ravines.
 - **Standardized RNG** seeded from the world: piglin barters, blaze rods, pearls, eye breaks, flint, dragon perch,
