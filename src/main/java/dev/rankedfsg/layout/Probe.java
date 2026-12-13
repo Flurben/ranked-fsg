@@ -64,20 +64,25 @@ public final class Probe {
 
 	private Probe() {}
 
-	/** Overworld rules needing placed blocks (villages, ruined portals). @return null if they pass, else the failed rule. */
+	/** Overworld rules needing placed blocks (villages, ruined portals, shipwrecks). @return null if they pass, else the failed rule. */
 	public static String checkOverworld(MinecraftServer server, long seed) throws IOException {
 		WorldPlans.Plan plan = WorldPlans.get(seed);
-		if (plan.type != RankedFilter.OverworldType.VILLAGE && plan.type != RankedFilter.OverworldType.RUINED_PORTAL) return null; // fully checked in the filter
-		return inProbeWorld(server, seed, World.OVERWORLD, DimensionType.OVERWORLD_REGISTRY_KEY, DimensionOptions.OVERWORLD,
-			w -> plan.type == RankedFilter.OverworldType.VILLAGE ? checkVillage(server, w, plan) : checkRuinedPortal(server, w, plan));
+		java.util.function.Function<ServerWorld, String> check;
+		switch (plan.type) {
+			case VILLAGE: check = w -> checkVillage(server, w, plan); break;
+			case RUINED_PORTAL: check = w -> checkRuinedPortal(server, w, plan); break;
+			case SHIPWRECK: check = w -> checkShipwreck(server, w, plan); break;
+			default: return null; // fully checked in the filter
+		}
+		return inProbeWorld(server, seed, World.OVERWORLD, DimensionType.OVERWORLD_REGISTRY_KEY, DimensionOptions.OVERWORLD, check);
 	}
 
 	// ---------------------------------------------------------------- ruined portal
 
 	/**
 	 * Ranked ruined portal, on the real blocks (the filter's library guesses the frame and loot): a chest; a 2x3 portal
-	 * frame without crying obsidian (it can't be part of a portal or be mined) finished with chest obsidian, or with a
-	 * bucket on lava nearby; a light; 18+ iron nuggets left after crafting what is missing.
+	 * frame without crying obsidian (it can't be part of a portal or be mined) finished with chest obsidian (80% of
+	 * seeds) or with a bucket on lava nearby (20%); a light; food; 18+ iron nuggets left after crafting what is missing.
 	 */
 	static String checkRuinedPortal(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
 		StructureStart<?> start = world.getChunk(plan.structureChunkX, plan.structureChunkZ, ChunkStatus.STRUCTURE_STARTS)
@@ -94,7 +99,7 @@ public final class Probe {
 		for (Chunk chunk : load(world, chunks, ChunkStatus.FEATURES)) {
 			loaded.put(chunk.getPos().toLong(), chunk);
 			for (BlockEntity be : blockEntities(chunk)) {
-				if (!box.contains(be.getPos()) || !(be instanceof LootableContainerBlockEntity)) continue;
+				if (!inXZ(box, be.getPos()) || !(be instanceof LootableContainerBlockEntity)) continue; // x/z only, as for shipwrecks
 				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
 				if (table == null || !table.getPath().contains("ruined_portal")) continue;
 				chest = true;
@@ -117,11 +122,20 @@ public final class Probe {
 			cost += 9; // flint and steel
 		}
 		int obsidian = count(loot, Items.OBSIDIAN);
-		if (obsidian < missing) {
+		// Ranked: "enterable with obsidian or bucket (80/20)"; each seed draws which enter it guarantees
+		boolean bucketEnter = RankedFilter.ruinedPortalBucketEnter(world.getSeed());
+		if (!bucketEnter && obsidian < missing) return "ruined portal (obsidian enter) needs " + missing + " obsidian, chest has " + obsidian;
+		if (bucketEnter) {
+			if (obsidian >= missing) return "ruined portal (bucket enter) already has the obsidian";
 			int lava = PortalFrame.lavaSources(blocks, box, reach);
-			if (lava < missing - obsidian) return "ruined portal needs " + missing + " obsidian: chest has " + obsidian + ", " + lava + " lava nearby";
+			if (lava < missing - obsidian) return "ruined portal (bucket enter) needs " + (missing - obsidian) + " lava, " + lava + " nearby";
 			cost += 27; // bucket
 		}
+		// Ranked: food in a chest, or animals within 5 chunks plus flint and steel or a fire aspect sword
+		boolean cook = count(loot, Items.FLINT_AND_STEEL) > 0 || loot.stream().anyMatch(st -> st.getItem() instanceof net.minecraft.item.SwordItem
+			&& net.minecraft.enchantment.EnchantmentHelper.getLevel(net.minecraft.enchantment.Enchantments.FIRE_ASPECT, st) > 0);
+		if (loot.stream().noneMatch(st -> FOOD.contains(st.getItem())) && !(cook && animalsNear(world, box)))
+			return "ruined portal has no food and no way to cook animals nearby";
 		if (nuggets < 18 + cost) return "ruined portal chest: " + nuggets + " iron nuggets, needs " + (18 + cost);
 		if (Boolean.getBoolean("rankedfsg.audit")) RankedFsg.LOG.info("probe ruined portal: {} obsidian missing, chest {} obsidian, {} nuggets", missing, obsidian, nuggets);
 		return null;
@@ -220,6 +234,88 @@ public final class Probe {
 		return null;
 	}
 
+	/** "Animals within 5 chunks", approximated by a biome with passive mobs that close (mobs aren't placed yet). */
+	private static boolean animalsNear(ServerWorld world, BlockBox box) {
+		net.minecraft.world.biome.source.BiomeSource biomes = world.getChunkManager().getChunkGenerator().getBiomeSource();
+		int cx = (box.minX + box.maxX) / 2, cz = (box.minZ + box.maxZ) / 2;
+		for (int dx = -80; dx <= 80; dx += 8) for (int dz = -80; dz <= 80; dz += 8) {
+			if (dx * dx + dz * dz > 80 * 80) continue;
+			if (ANIMAL_BIOMES.contains(biomes.getBiomeForNoiseGen((cx + dx) >> 2, 0, (cz + dz) >> 2).getCategory())) return true;
+		}
+		return false;
+	}
+
+	private static final Set<net.minecraft.world.biome.Biome.Category> ANIMAL_BIOMES = new HashSet<>(Arrays.asList(
+		net.minecraft.world.biome.Biome.Category.PLAINS, net.minecraft.world.biome.Biome.Category.FOREST,
+		net.minecraft.world.biome.Biome.Category.TAIGA, net.minecraft.world.biome.Biome.Category.SAVANNA,
+		net.minecraft.world.biome.Biome.Category.EXTREME_HILLS, net.minecraft.world.biome.Biome.Category.JUNGLE,
+		net.minecraft.world.biome.Biome.Category.SWAMP, net.minecraft.world.biome.Biome.Category.ICY,
+		net.minecraft.world.biome.Biome.Category.MUSHROOM));
+
+	private static boolean inXZ(BlockBox box, BlockPos pos) {
+		return pos.getX() >= box.minX && pos.getX() <= box.maxX && pos.getZ() >= box.minZ && pos.getZ() <= box.maxZ;
+	}
+
+	// ---------------------------------------------------------------- shipwreck
+
+	/**
+	 * Ranked shipwreck, on the real chests: 7+ iron (or 4 iron + 3 diamonds) and food in the food (supply) chest, from
+	 * chests that aren't buried (Ranked: "chests will not be buried (mostly)"; buried extras are allowed).
+	 */
+	static String checkShipwreck(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
+		StructureStart<?> start = world.getChunk(plan.structureChunkX, plan.structureChunkZ, ChunkStatus.STRUCTURE_STARTS)
+			.getStructureStart(StructureFeature.SHIPWRECK);
+		if (start == null || !start.hasChildren()) return "shipwreck did not generate";
+		BlockBox box = start.getBoundingBox();
+		List<ChunkPos> chunks = new ArrayList<>();
+		for (int cx = box.minX >> 4; cx <= box.maxX >> 4; cx++) for (int cz = box.minZ >> 4; cz <= box.maxZ >> 4; cz++) chunks.add(new ChunkPos(cx, cz));
+		java.util.Map<Long, Chunk> loaded = new java.util.HashMap<>();
+		List<BlockEntity> chests = new ArrayList<>();
+		for (Chunk chunk : load(world, chunks, ChunkStatus.FEATURES)) {
+			loaded.put(chunk.getPos().toLong(), chunk);
+			for (BlockEntity be : blockEntities(chunk)) {
+				// x/z only: the start's box keeps its height from before the wreck was lowered onto the ground
+				if (!inXZ(box, be.getPos()) || !(be instanceof LootableContainerBlockEntity)) continue;
+				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
+				if (table != null && table.getPath().contains("shipwreck")) chests.add(be);
+			}
+		}
+		if (chests.isEmpty()) return "shipwreck has no chests";
+		java.util.function.Function<BlockPos, BlockState> blocks = pos -> {
+			Chunk c = loaded.get(ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4));
+			return c == null ? Blocks.AIR.getDefaultState() : c.getBlockState(pos);
+		};
+		List<ItemStack> loot = new ArrayList<>();
+		boolean food = false;
+		int buried = 0;
+		for (BlockEntity be : chests) {
+			if (buried(blocks, be.getPos())) { buried++; continue; }
+			List<ItemStack> items = roll(server, world, be);
+			loot.addAll(items);
+			String table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId().getPath();
+			if (table.contains("supply") && items.stream().anyMatch(st -> FOOD.contains(st.getItem()) || st.getItem() == Items.SUSPICIOUS_STEW)) food = true;
+		}
+		int iron = iron(loot), diamonds = count(loot, Items.DIAMOND);
+		String where = buried == 0 ? "" : " (" + buried + " of " + chests.size() + " chests buried)";
+		if (!(iron >= 7 || (iron >= 4 && diamonds >= 3))) return "shipwreck open chests: " + iron + " iron, " + diamonds + " diamonds" + where;
+		if (!food) return "shipwreck has no food in an open supply chest" + where;
+		return null;
+	}
+
+	/**
+	 * Buried: going up from the chest, natural ground (sand, gravel, dirt, stone, clay) comes before water or air.
+	 * Ship blocks (planks, logs) in between don't count; they can be broken through.
+	 */
+	static boolean buried(java.util.function.Function<BlockPos, BlockState> blocks, BlockPos chest) {
+		for (int dy = 1; dy <= 16; dy++) {
+			BlockState s = blocks.apply(chest.up(dy));
+			if (s.isAir() || s.getFluidState().isIn(net.minecraft.tag.FluidTags.WATER)) return false;
+			if (s.isIn(net.minecraft.tag.BlockTags.SAND) || s.isOf(Blocks.GRAVEL) || s.isOf(Blocks.DIRT) || s.isOf(Blocks.STONE)
+				|| s.isOf(Blocks.CLAY) || s.isOf(Blocks.SANDSTONE) || s.isOf(Blocks.RED_SANDSTONE) || s.isOf(Blocks.GRASS_BLOCK)) return true;
+		}
+		return false;
+	}
+
 	// ---------------------------------------------------------------- nether
 
 	/**
@@ -241,7 +337,7 @@ public final class Probe {
 		if (!Layouts.bastionLayoutOk(pieces)) return "bastion layout " + Layouts.bastionType(pieces);
 		Layouts.BastionType type = Layouts.bastionType(pieces);
 
-		List<ItemStack> loot = new ArrayList<>();
+		List<ItemStack> loot = new ArrayList<>(), ironLoot = new ArrayList<>(); // ironLoot: counts for iron only
 		int goodGaps = 0;
 		// generate only the chunks holding counted chests and stables gaps, not the whole bastion
 		java.util.Map<BlockPos, String> tables = new java.util.HashMap<>();
@@ -263,7 +359,9 @@ public final class Probe {
 				Identifier table = ((LootableContainerBlockEntityAccessor) be).rankedfsg$getLootTableId();
 				if (countsForBastion(type, piece, table == null ? null : table.toString())) {
 					List<ItemStack> items = roll(server, world, be);
-					loot.addAll(items);
+					// Ranked: in a bridge, only the iron may come from the lodestone chest
+					boolean ironOnly = type == Layouts.BastionType.BRIDGE && !piece.contains("/ramparts/");
+					if (ironOnly) ironLoot.addAll(items); else loot.addAll(items);
 					if (Boolean.getBoolean("rankedfsg.audit")) { // dev: lets a test compare against chests broken in-game
 						RankedFsg.LOG.info("probe chest {} {}: {} iron, {} obsidian", be.getPos().getX() + " " + be.getPos().getY() + " " + be.getPos().getZ(), piece, iron(items), count(items, Items.OBSIDIAN));
 					}
@@ -280,7 +378,7 @@ public final class Probe {
 			boolean triple = pieces.stream().anyMatch(p -> p.contains(Layouts.TRIPLE_RAMPART_STABLES));
 			if (!(goodGaps >= 2 || (goodGaps >= 1 && triple))) return "stables with " + goodGaps + " good gaps";
 		}
-		int iron = iron(loot), obsidian = count(loot, Items.OBSIDIAN);
+		int iron = iron(loot) + iron(ironLoot), obsidian = count(loot, Items.OBSIDIAN);
 		if (iron < 3 || obsidian < 5) return type + " bastion rampart chests: " + iron + " iron, " + obsidian + " obsidian";
 		LAST_BASTION.set(type + " bastion, rampart chests " + iron + " iron, " + obsidian + " obsidian" + (type == Layouts.BastionType.STABLES ? ", " + goodGaps + " good gaps" : ""));
 

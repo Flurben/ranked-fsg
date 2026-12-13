@@ -6,7 +6,8 @@ the code: a change to a rule updates its line here.
 Tags:
 - **[wiki]**: a rule from the [MCSR Ranked seed page](https://wiki.mcsrranked.com/gameplay/seed).
 - **[ours]**: a threshold or approximation this mod chose where the wiki gives no number.
-- **[not checked]**: a wiki rule this mod doesn't enforce yet.
+- **[not checked]**: a wiki rule this mod doesn't enforce yet. There are none at the moment: every rule on the
+  wiki's seed page is enforced. The wiki's separate RNG page isn't covered by this file.
 
 ## How a seed is picked
 
@@ -49,16 +50,23 @@ Probe (real blocks):
 Library filter:
 - Iron rule from the loot (above), plus some food in the chests. [wiki]
 - A river biome within 6 chunks. [wiki]
-- [not checked] "Nearby access to wood".
+- "Nearby access to wood": a biome that grows trees (forest, taiga, jungle, savanna, swamp, mountains or plains)
+  within 5 chunks. [wiki; 5 chunks and the biome list ours]
 
 ### Shipwreck
 
 Library filter:
-- Iron rule, and some food. [wiki]
+- Iron rule, and some food (a pre-check on predicted loot). [wiki]
 - 2 magma ravines within 10 chunks, not in frozen ocean. A ravine counts once it carves 16+ blocks at y=10. [wiki,
   threshold ours]
 - No other shipwreck or buried treasure within 10 chunks of spawn. [wiki, radius ours]
-- [not checked] "Chests mostly not buried".
+
+Probe (real blocks):
+- "Chests will not be buried (mostly)": the iron rule and the food rule must be met from chests that aren't
+  buried. Other chests may be buried. A chest is buried when, going up from it, natural ground (sand, gravel, dirt,
+  stone, clay, sandstone, grass) comes before water or air; ship planks in between don't count. [wiki; the test and
+  "mostly" reading ours]
+- Food in the food chest (the supply chest). [wiki]
 
 ### Buried treasure
 
@@ -72,37 +80,41 @@ Library filter:
 Library filter (a pre-check):
 - Not underground and not on the ocean floor. [ours]
 - A light: flint and steel or a fire charge, or flint plus 9 nuggets to craft one. [wiki]
-- Food in the chest, or flint and steel in a biome with passive animals. [wiki: "animals within 5 chunks",
-  approximated by biome]
+- Food in the chest, or animals within 5 chunks plus flint and steel or a Fire Aspect sword to cook them.
+  Animals are approximated by a biome with passive mobs within 5 chunks. [wiki; biome approximation ours]
 - 18+ iron nuggets left after crafting what's missing. [wiki]
+- The seed's 80/20 enter draw (below), checked on the library's guessed frame. A frame with crying obsidian
+  counts as needing a whole new portal (10 obsidian). [ours, to skip seeds the probe would reject]
 
 Probe (real blocks; this is the deciding check):
 - The portal has a chest. [wiki]
 - The frame can be finished into a 2x3 portal that reuses existing frame obsidian. No crying obsidian in the frame
   and no obsidian in the opening, because neither can be mined early. [ours]
-- Obsidian to finish it: from the chest, or a bucket enter, which needs lava source blocks within 8 blocks of the
-  portal (one per missing obsidian). [wiki: "obsidian or bucket"; 8 blocks ours]
+- Enterable with obsidian or bucket, 80/20: each seed draws its enter type. An obsidian enter needs the chest
+  obsidian to finish the frame. A bucket enter needs the chest to fall short, and lava source blocks within 8 blocks
+  of the portal for the rest (one per missing obsidian). [wiki: 80/20; 8 blocks ours]
 - Light, as above.
+- Food, as above, using the real loot.
 - 18+ iron nuggets left after the flint and steel (9) and the bucket (27) if needed. [wiki]
 
 ## Nether
 
 Library filter:
-- The intended bastion is the closest to 0,0 (scaled entry), within 14 chunks, and at least 10 chunks closer than
-  any other bastion. [ours, after the wiki]
-- A fortress starts within 16 chunks of that bastion. [ours, after the wiki]
+- The intended bastion is the closest to 0,0, within 14 chunks of 0,0, and at least 10 chunks closer than any other
+  bastion. [wiki]
+- The fortress origin is within 16 chunks of that bastion. [wiki]
 - Both structures pass their biome checks.
 - Bastion type: housing, stables or bridge. Treasure bastions are rejected because the wiki lists no rules for
   them. [wiki]
 - Stables: 2 good gaps, or 1 good gap and the triple-chest rampart. [wiki]
 
 Probe (real blocks):
-- Bastion chests hold 3+ iron and 5+ obsidian. Counted chests: every chest in housing, rampart chests, and the
-  bridge's lodestone chest. [ours]
+- 3+ iron and 5+ obsidian in the ramparts' chests. Housing counts every chest. In a bridge, the iron may also come
+  from the lodestone chest, but the obsidian must come from the ramparts. [wiki]
 - Stables good gaps really contain gold blocks. [wiki]
-- Open terrain from the Nether entry (spawn / 8, y=64) to the bastion, and from the bastion to the fortress. Along
-  the line, at least 50% of steps have 2 air blocks within 12 blocks up or down, and no solid stretch is longer than
-  32 blocks. [ours]
+- Open terrain from the Nether entry (spawn / 8, y=64) to the bastion, and from the bastion to the fortress. [wiki]
+  What counts as open is ours: along the line, at least 50% of steps have 2 air blocks within 12 blocks up or down,
+  and no solid stretch is longer than 32 blocks. [ours]
 
 ## Changes to a filtered world
 
@@ -113,8 +125,8 @@ Worldgen:
   aims for a ring around the structure (village 5 chunks, temple 3 chunks) and may move within village 3-8 chunks or
   temple 2-7 chunks. Water-biome chunks are tried last. Wherever vanilla refuses a lake (water, a village chunk,
   uneven ground), or the lake would cut into a tree or village building, the pool tries the next spot. Pools stay 3+
-  chunks apart. Ranked skips pools when the blacksmith has 8+ obsidian; this mod always adds them. [wiki, distances
-  ours]
+  chunks apart. [wiki, distances ours] The wiki allows a village to have no pools when its blacksmith holds 8+
+  obsidian; this mod always adds them, which is at least as good for the player.
 - **Nothing with a block entity near spawn:** no dungeons, ocean ruins or mineshafts start within 10 chunks of
   spawn. [wiki, radius ours]
 - **Spawners:** zombie spawners become skeleton or spider spawners. [wiki]

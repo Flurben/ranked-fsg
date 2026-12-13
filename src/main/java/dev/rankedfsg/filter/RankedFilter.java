@@ -242,23 +242,34 @@ public final class RankedFilter {
 		return null;
 	}
 
-	/** Ranked: villages and desert temples have a river within 6 chunks; ocean starts have 2 magma ravines within 10. */
+	/**
+	 * Ranked: villages and desert temples have a river within 6 chunks, and desert temples "nearby access to wood";
+	 * ocean starts have 2 magma ravines within 10.
+	 */
 	private boolean surroundingsOk(OverworldType type, long seed, CPos c, BiomeSource biomes) {
 		switch (type) {
-			case VILLAGE: case DESERT_TEMPLE: return riverWithin(biomes, c, 6);
+			case VILLAGE: return biomeWithin(biomes, c, 6, b -> b == Biomes.RIVER || b == Biomes.FROZEN_RIVER);
+			case DESERT_TEMPLE: return biomeWithin(biomes, c, 6, b -> b == Biomes.RIVER || b == Biomes.FROZEN_RIVER)
+				&& biomeWithin(biomes, c, WOOD_CHUNKS, b -> TREE_BIOMES.contains(b.getCategory()));
 			case SHIPWRECK: case BURIED_TREASURE: return magmaRavines(seed, biomes, c, 10) >= 2;
 			default: return true;
 		}
 	}
 
-	static boolean riverWithin(BiomeSource biomes, CPos c, int chunks) {
+	/** "Nearby" for the desert temple's wood: a biome with trees this close. [ours: the wiki gives no distance] */
+	static final int WOOD_CHUNKS = 5;
+	/** Biome categories that grow trees (plains trees are sparse but there). */
+	private static final Set<Biome.Category> TREE_BIOMES = new HashSet<>(Arrays.asList(Biome.Category.FOREST,
+		Biome.Category.TAIGA, Biome.Category.JUNGLE, Biome.Category.SAVANNA, Biome.Category.SWAMP,
+		Biome.Category.EXTREME_HILLS, Biome.Category.PLAINS));
+
+	static boolean biomeWithin(BiomeSource biomes, CPos c, int chunks, java.util.function.Predicate<Biome> match) {
 		// biome grid is 4 blocks per cell; structure centre is the middle of its chunk
 		int cx = (c.getX() << 2) + 2, cz = (c.getZ() << 2) + 2, r = chunks * 4;
 		for (int dx = -r; dx <= r; dx++) {
 			for (int dz = -r; dz <= r; dz++) {
 				if (dx * dx + dz * dz > r * r) continue;
-				Biome b = biomes.getBiomeForNoiseGen(cx + dx, 0, cz + dz);
-				if (b == Biomes.RIVER || b == Biomes.FROZEN_RIVER) return true;
+				if (match.test(biomes.getBiomeForNoiseGen(cx + dx, 0, cz + dz))) return true;
 			}
 		}
 		return false;
@@ -322,8 +333,7 @@ public final class RankedFilter {
 			}
 			case RUINED_PORTAL: {
 				RuinedPortalGenerator g = new RuinedPortalGenerator(V);
-				return g.generate(terrain, c, rand) && ruinedPortalOk(g, loot(ruinedPortal, seed, g),
-					terrain.getBiomeSource().getBiomeForNoiseGen((c.getX() << 2) + 2, 0, (c.getZ() << 2) + 2));
+				return g.generate(terrain, c, rand) && ruinedPortalOk(seed, g, loot(ruinedPortal, seed, g), animalsNear(terrain.getBiomeSource(), c));
 			}
 		}
 		return false;
@@ -351,7 +361,7 @@ public final class RankedFilter {
 		System.out.println("generated=" + g.generate(terrain, new CPos(chunkX, chunkZ), f.rand) + " location=" + g.getLocation() + " chests=" + g.getChestsPos());
 		for (ChestContent c : f.ruinedPortal.getLoot(seed, g, f.rand, false)) System.out.println(c.getPos() + " " + c.getItems());
 		System.out.println("minimal portal: " + g.getMinimalPortal());
-		System.out.println("passes: " + ruinedPortalOk(g, f.loot(f.ruinedPortal, seed, g), terrain.getBiomeSource().getBiomeForNoiseGen((chunkX << 2) + 2, 0, (chunkZ << 2) + 2)));
+		System.out.println("passes: " + ruinedPortalOk(seed, g, f.loot(f.ruinedPortal, seed, g), animalsNear(terrain.getBiomeSource(), new CPos(chunkX, chunkZ))));
 	}
 
 	private List<ItemStack> loot(ILoot feature, long seed, Generator g) {
@@ -370,10 +380,20 @@ public final class RankedFilter {
 	}
 
 	/**
-	 * Ranked: a light source, enterable with chest obsidian (or a bucket), and 18+ iron nuggets left over after
-	 * crafting what is still missing (flint and steel = 9 nuggets, bucket = 27).
+	 * Ranked: a light source, enterable with chest obsidian (80% of seeds) or a bucket (20%), food, and 18+ iron
+	 * nuggets left over after crafting what is still missing (flint and steel = 9 nuggets, bucket = 27).
 	 */
-	static boolean ruinedPortalOk(RuinedPortalGenerator g, List<ItemStack> items, Biome biome) {
+	/** Ranked ruined portal food: "animals within 5 chunks", approximated by a biome with passive mobs that close. */
+	static boolean animalsNear(BiomeSource biomes, CPos c) {
+		return biomeWithin(biomes, c, 5, b -> ANIMAL_BIOMES.contains(b.getCategory()));
+	}
+
+	/** Ranked: ruined portals are "enterable with obsidian or bucket (80/20)"; which one this seed guarantees. */
+	public static boolean ruinedPortalBucketEnter(long seed) {
+		return new Random(seed ^ 0x5EEDL).nextInt(5) == 0;
+	}
+
+	static boolean ruinedPortalOk(long seed, RuinedPortalGenerator g, List<ItemStack> items, boolean animalsNear) {
 		RuinedPortalGenerator.Location loc = g.getLocation();
 		if (loc == RuinedPortalGenerator.Location.UNDERGROUND || loc == RuinedPortalGenerator.Location.ON_OCEAN_FLOOR) return false;
 		int nuggets = count(items, Items.IRON_NUGGET);
@@ -385,10 +405,16 @@ public final class RankedFilter {
 		}
 		long framePresent = g.getMinimalPortal().stream().filter(p -> p.getFirst().getName().equals("obsidian")).count();
 		int missing = (int) Math.max(0, 10 - framePresent); // 10 = portal frame without corners
-		if (count(items, Items.OBSIDIAN) < missing) cost += 27; // finish it with a bucket of water on lava instead
-		// Ranked: food in the chest, or animals nearby plus flint and steel to cook them
-		boolean food = items.stream().anyMatch(st -> FOOD.contains(st.getItem()))
-			|| (count(items, Items.FLINT_AND_STEEL) > 0 && ANIMAL_BIOMES.contains(biome.getCategory()));
+		// crying obsidian can't be mined early or be part of a portal: treat that frame as unusable (a new portal)
+		if (g.getMinimalPortal().stream().anyMatch(p -> p.getFirst().getName().equals("crying_obsidian"))) missing = 10;
+		// pre-check of the probe's enter rule on the library's guessed frame (the probe decides on the real blocks)
+		boolean enoughObsidian = count(items, Items.OBSIDIAN) >= missing;
+		if (ruinedPortalBucketEnter(seed) == enoughObsidian) return false;
+		if (!enoughObsidian) cost += 27; // finish it with a bucket of water on lava instead
+		// Ranked: food in the chest, or animals within 5 chunks plus flint and steel or a fire aspect sword to cook them
+		boolean cook = count(items, Items.FLINT_AND_STEEL) > 0 || items.stream().anyMatch(st -> st.getItem().getName().endsWith("_sword")
+			&& st.getItem().getEnchantments().stream().anyMatch(e -> e.getFirst().equals("fire_aspect")));
+		boolean food = items.stream().anyMatch(st -> FOOD.contains(st.getItem())) || (cook && animalsNear);
 		return food && nuggets >= 18 + cost;
 	}
 
