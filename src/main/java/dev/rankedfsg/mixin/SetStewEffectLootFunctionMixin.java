@@ -1,32 +1,48 @@
 package dev.rankedfsg.mixin;
 
-import com.google.common.collect.Iterables;
-import dev.rankedfsg.RankedFsg;
+import dev.rankedfsg.ranked.Ranked;
+import dev.rankedfsg.ranked.Rng;
 import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.SuspiciousStewItem;
 import net.minecraft.loot.UniformLootTableRange;
+import net.minecraft.loot.context.LootContext;
 import net.minecraft.loot.function.SetStewEffectLootFunction;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.stream.Collectors;
 
 /**
- * Ranked: suspicious stew never gives poison. Poison is swapped for the next effect in the list rather than rerolled,
- * so the chest's loot random is consumed exactly as in vanilla and the rest of the chest is unchanged.
+ * Ranked: suspicious stew effects come from a seeded stream and are never poison. After the vanilla roll, the effect
+ * is picked again among the non-poison ones (sorted by colour) and its duration rolled from the stream.
  */
 @Mixin(SetStewEffectLootFunction.class)
 public abstract class SetStewEffectLootFunctionMixin {
 	@Shadow @Final private Map<StatusEffect, UniformLootTableRange> effects;
 
-	@ModifyVariable(method = "process", at = @At(value = "STORE", ordinal = 0), ordinal = 0)
-	private int rankedfsg$noPoison(int index) {
-		if (RankedFsg.standardizeRng && Iterables.get(this.effects.keySet(), index) == StatusEffects.POISON && this.effects.size() > 1) {
-			return (index + 1) % this.effects.size();
+	@Redirect(method = "process", at = @At(value = "INVOKE", target = "Lnet/minecraft/item/SuspiciousStewItem;addEffectToStew(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/effect/StatusEffect;I)V"))
+	private void rankedfsg$stew(ItemStack stew, StatusEffect effect, int duration, ItemStack stack, LootContext context) {
+		if (!Ranked.rng()) {
+			SuspiciousStewItem.addEffectToStew(stew, effect, duration);
+			return;
 		}
-		return index;
+		Random random = Rng.of(context.getWorld().getServer()).get(Rng.Type.SUS_STEW);
+		List<Map.Entry<StatusEffect, UniformLootTableRange>> choices = effects.entrySet().stream()
+			.filter(e -> e.getKey() != StatusEffects.POISON)
+			.sorted(Comparator.comparingInt(e -> e.getKey().getColor()))
+			.collect(Collectors.toList());
+		Map.Entry<StatusEffect, UniformLootTableRange> picked = choices.get(random.nextInt(choices.size()));
+		int ticks = picked.getValue().next(random);
+		if (!picked.getKey().isInstant()) ticks *= 20;
+		SuspiciousStewItem.addEffectToStew(stew, picked.getKey(), ticks);
 	}
 }

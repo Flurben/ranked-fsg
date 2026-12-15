@@ -1,36 +1,29 @@
 package dev.rankedfsg.mixin;
 
-import dev.rankedfsg.WorldPlans;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import dev.rankedfsg.ranked.Ranked;
 import net.minecraft.structure.StrongholdGenerator;
-import net.minecraft.util.math.BlockBox;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.ServerWorldAccess;
-import net.minecraft.world.gen.StructureAccessor;
-import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.ChunkRandom;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Random;
 
-/** Ranked: the filled end portal frames are the same in every stronghold of a filtered world. */
+/**
+ * Ranked: the filled end portal frames are the same in every stronghold: frame i has an eye when a random seeded from
+ * the world seed and i (as the population seed of block i, 2i) rolls above 0.9. Vanilla's own roll still happens.
+ */
 @Mixin(StrongholdGenerator.PortalRoom.class)
 public abstract class PortalRoomMixin {
-	private static final ThreadLocal<Random> rankedfsg$eyes = new ThreadLocal<>();
-
-	@Inject(method = "generate", at = @At("HEAD"))
-	private void rankedfsg$startEyes(ServerWorldAccess world, StructureAccessor accessor, ChunkGenerator generator, Random random,
-			BlockBox box, ChunkPos chunkPos, BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-		rankedfsg$eyes.set(WorldPlans.get(world.getSeed()) != null ? new Random(world.getSeed() ^ 0xE7E5L) : null);
-	}
-
-	@Redirect(method = "generate", at = @At(value = "INVOKE", target = "Ljava/util/Random;nextFloat()F"))
-	private float rankedfsg$eye(Random random) {
-		float vanilla = random.nextFloat(); // keep the piece's own random advancing exactly as in vanilla
-		Random eyes = rankedfsg$eyes.get();
-		return eyes == null ? vanilla : eyes.nextFloat();
+	@WrapOperation(method = "generate", at = @At(value = "INVOKE", target = "Ljava/util/Random;nextFloat()F"))
+	private float rankedfsg$eye(Random random, Operation<Float> original, @Local(argsOnly = true) ServerWorldAccess world, @Local(ordinal = 1) int frame) {
+		float vanilla = original.call(random);
+		if (!Ranked.rngWorld(world.getWorld())) return vanilla;
+		ChunkRandom eyes = new ChunkRandom(world.getSeed());
+		eyes.setPopulationSeed(world.getSeed(), frame, frame * 2);
+		return original.call(eyes);
 	}
 }

@@ -72,6 +72,7 @@ public final class Probe {
 			case VILLAGE: check = w -> checkVillage(server, w, plan); break;
 			case RUINED_PORTAL: check = w -> checkRuinedPortal(server, w, plan); break;
 			case SHIPWRECK: check = w -> checkShipwreck(server, w, plan); break;
+			case DESERT_TEMPLE: check = w -> checkDesertTemple(w, plan); break;
 			default: return null; // fully checked in the filter
 		}
 		return inProbeWorld(server, seed, World.OVERWORLD, DimensionType.OVERWORLD_REGISTRY_KEY, DimensionOptions.OVERWORLD, check);
@@ -188,11 +189,22 @@ public final class Probe {
 		@Override public void stop() {}
 	};
 
+	// ---------------------------------------------------------------- desert temple
+
+	/** Ranked desert temple: its 3 artificial lava pools place (chests and terrain are checked in the filter). */
+	static String checkDesertTemple(ServerWorld world, WorldPlans.Plan plan) {
+		ChunkPos chunk = new ChunkPos(plan.structureChunkX, plan.structureChunkZ);
+		load(world, java.util.Collections.singletonList(chunk), ChunkStatus.FEATURES);
+		int pools = dev.rankedfsg.ranked.LavaLakes.placedNear(world, new BlockPos(chunk.getStartX(), 0, chunk.getStartZ()));
+		return pools < 3 ? "desert temple: " + Math.max(pools, 0) + " of 3 lava pools placed" : null;
+	}
+
 	// ---------------------------------------------------------------- village
 
 	/**
 	 * Ranked village: a blacksmith; at least 7 iron (or 4 iron + 3 diamonds) counting the iron golem's 4, or 10+
-	 * obsidian in chests (then the golem's iron is enough); food; taiga villages always have 10+ obsidian.
+	 * obsidian in chests (then the golem's iron is enough); food; taiga villages always have 10+ obsidian; its 3
+	 * artificial lava pools place, unless the blacksmith has 8+ obsidian (an enter with the blacksmith's lava).
 	 */
 	static String checkVillage(MinecraftServer server, ServerWorld world, WorldPlans.Plan plan) {
 		StructureStart<?> start = world.getChunk(plan.structureChunkX, plan.structureChunkZ, ChunkStatus.STRUCTURE_STARTS)
@@ -214,11 +226,13 @@ public final class Probe {
 			if (!hay || Layouts.IRON_TABLES.contains(tables.get(pos))) needed.add(new ChunkPos(pos));
 		});
 		List<ItemStack> loot = new ArrayList<>();
+		int blacksmithObsidian = 0;
 		for (Chunk chunk : load(world, new ArrayList<>(needed), ChunkStatus.FEATURES)) {
 			for (BlockEntity be : blockEntities(chunk)) {
 				if (!owners.containsKey(be.getPos())) continue;
 				List<ItemStack> items = roll(server, world, be);
 				loot.addAll(items);
+				if (Layouts.OBSIDIAN_TABLE.equals(tables.get(be.getPos()))) blacksmithObsidian += count(items, Items.OBSIDIAN);
 				if (Boolean.getBoolean("rankedfsg.audit")) { // dev: lets a test compare against chests broken in-game
 					RankedFsg.LOG.info("probe chest {} {} {} {}: {} iron, {} diamonds, {} obsidian", be.getPos().getX(), be.getPos().getY(), be.getPos().getZ(),
 						owners.get(be.getPos()), iron(items), count(items, Items.DIAMOND), count(items, Items.OBSIDIAN));
@@ -227,6 +241,11 @@ public final class Probe {
 		}
 		int iron = iron(loot), diamonds = count(loot, Items.DIAMOND), obsidian = count(loot, Items.OBSIDIAN);
 		boolean food = hay || loot.stream().anyMatch(s -> FOOD.contains(s.getItem()));
+		if (blacksmithObsidian < 8) { // Ranked: 3 artificial lava pools, or 8+ blacksmith obsidian for an enter with its lava
+			load(world, java.util.Collections.singletonList(new ChunkPos(plan.structureChunkX, plan.structureChunkZ)), ChunkStatus.FEATURES);
+			int pools = dev.rankedfsg.ranked.LavaLakes.placedNear(world, start.getPos());
+			if (pools < 3) return "village: " + Math.max(pools, 0) + " of 3 lava pools placed, blacksmith has " + blacksmithObsidian + " obsidian";
+		}
 		if (taiga && obsidian < 10) return "taiga village with " + obsidian + " obsidian";
 		boolean ironOk = iron + 4 >= 7 || diamonds >= 3 || obsidian >= 10;
 		if (!ironOk) return "village chests: " + iron + " iron, " + diamonds + " diamonds, " + obsidian + " obsidian";
@@ -234,13 +253,34 @@ public final class Probe {
 		return null;
 	}
 
-	/** "Animals within 5 chunks", approximated by a biome with passive mobs that close (mobs aren't placed yet). */
+	/** Animals whose meat cooks into food. */
+	private static final Set<String> FOOD_ANIMALS = new HashSet<>(Arrays.asList("minecraft:cow", "minecraft:mooshroom",
+		"minecraft:pig", "minecraft:sheep", "minecraft:chicken", "minecraft:rabbit"));
+
+	/**
+	 * "Animals within 5 chunks": the animals world generation places in the chunks up to 5 away from the portal's,
+	 * nearest chunks first. A biome pre-check skips the generation when no biome that close has animals.
+	 */
 	private static boolean animalsNear(ServerWorld world, BlockBox box) {
 		net.minecraft.world.biome.source.BiomeSource biomes = world.getChunkManager().getChunkGenerator().getBiomeSource();
 		int cx = (box.minX + box.maxX) / 2, cz = (box.minZ + box.maxZ) / 2;
-		for (int dx = -80; dx <= 80; dx += 8) for (int dz = -80; dz <= 80; dz += 8) {
-			if (dx * dx + dz * dz > 80 * 80) continue;
-			if (ANIMAL_BIOMES.contains(biomes.getBiomeForNoiseGen((cx + dx) >> 2, 0, (cz + dz) >> 2).getCategory())) return true;
+		boolean biome = false;
+		for (int dx = -88; dx <= 88 && !biome; dx += 8) for (int dz = -88; dz <= 88 && !biome; dz += 8) {
+			biome = ANIMAL_BIOMES.contains(biomes.getBiomeForNoiseGen((cx + dx) >> 2, 0, (cz + dz) >> 2).getCategory());
+		}
+		if (!biome) return false;
+		int chunkX = cx >> 4, chunkZ = cz >> 4;
+		for (int ring = 0; ring <= 5; ring++) {
+			List<ChunkPos> chunks = new ArrayList<>();
+			for (int dx = -ring; dx <= ring; dx++) for (int dz = -ring; dz <= ring; dz++) {
+				if (Math.max(Math.abs(dx), Math.abs(dz)) == ring) chunks.add(new ChunkPos(chunkX + dx, chunkZ + dz));
+			}
+			for (Chunk chunk : load(world, chunks, ChunkStatus.SPAWN)) {
+				if (!(chunk instanceof net.minecraft.world.chunk.ProtoChunk)) continue;
+				for (net.minecraft.nbt.CompoundTag entity : ((net.minecraft.world.chunk.ProtoChunk) chunk).getEntities()) {
+					if (FOOD_ANIMALS.contains(entity.getString("id"))) return true;
+				}
+			}
 		}
 		return false;
 	}
@@ -250,7 +290,7 @@ public final class Probe {
 		net.minecraft.world.biome.Biome.Category.TAIGA, net.minecraft.world.biome.Biome.Category.SAVANNA,
 		net.minecraft.world.biome.Biome.Category.EXTREME_HILLS, net.minecraft.world.biome.Biome.Category.JUNGLE,
 		net.minecraft.world.biome.Biome.Category.SWAMP, net.minecraft.world.biome.Biome.Category.ICY,
-		net.minecraft.world.biome.Biome.Category.MUSHROOM));
+		net.minecraft.world.biome.Biome.Category.MUSHROOM, net.minecraft.world.biome.Biome.Category.DESERT)); // desert: rabbits
 
 	private static boolean inXZ(BlockBox box, BlockPos pos) {
 		return pos.getX() >= box.minX && pos.getX() <= box.maxX && pos.getZ() >= box.minZ && pos.getZ() <= box.maxZ;
@@ -458,6 +498,8 @@ public final class Probe {
 		if (!(be instanceof LootableContainerBlockEntity)) return new ArrayList<>();
 		LootableContainerBlockEntityAccessor a = (LootableContainerBlockEntityAccessor) be;
 		if (a.rankedfsg$getLootTableId() == null) return new ArrayList<>();
+		// a treasure map needs the overworld's map ids, and that chest never holds iron or food
+		if (a.rankedfsg$getLootTableId().equals(net.minecraft.loot.LootTables.SHIPWRECK_MAP_CHEST)) return new ArrayList<>();
 		return server.getLootManager().getTable(a.rankedfsg$getLootTableId()).generateLoot(new LootContext.Builder(world)
 			.parameter(LootContextParameters.POSITION, be.getPos())
 			.random(a.rankedfsg$getLootTableSeed())

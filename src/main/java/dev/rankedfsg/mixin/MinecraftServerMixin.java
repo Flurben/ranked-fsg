@@ -69,10 +69,16 @@ public abstract class MinecraftServerMixin {
 		RankedFsg.LOG.warn("No seed passed the placed-block checks after {} tries; using the last one", MAX_REROLLS);
 	}
 
+	/** End of world setup (spawn area generated): Ranked places the artificial lava pools queued during generation. */
+	@Inject(method = "loadWorld", at = @At("TAIL"))
+	private void rankedfsg$lavaPools(CallbackInfo ci) {
+		MinecraftServer server = (MinecraftServer) (Object) this;
+		if (rankedfsg$newWorld && dev.rankedfsg.ranked.Ranked.filtered(server)) dev.rankedfsg.ranked.LavaLakes.generateAll(server.getOverworld());
+	}
+
 	@Inject(method = "createWorlds", at = @At("TAIL"))
 	private void rankedfsg$syncPlan(WorldGenerationProgressListener listener, CallbackInfo ci) {
 		WorldPlans.sync(((MinecraftServer) (Object) this).getWorld(World.OVERWORLD));
-		if (rankedfsg$newWorld) dev.rankedfsg.LavaPool.placeAll(((MinecraftServer) (Object) this).getWorld(World.OVERWORLD));
 		if (Boolean.getBoolean("rankedfsg.audit")) { // dev check: load every mixin target now so a broken hook fails loudly
 			org.spongepowered.asm.mixin.MixinEnvironment.getCurrentEnvironment().audit();
 			RankedFsg.LOG.info("Mixin audit passed");

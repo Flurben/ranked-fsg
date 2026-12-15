@@ -46,13 +46,13 @@ public final class FilterBench {
 	/** The saveable RNG must produce exactly java.util.Random's sequence. */
 	private static void checkStateRandom() {
 		java.util.Random a = new java.util.Random(-123456789L);
-		java.util.Random b = new dev.rankedfsg.RankedRng.StateRandom(-123456789L);
+		java.util.Random b = dev.rankedfsg.ranked.Rng.seeded(-123456789L);
 		for (int i = 0; i < 1000; i++) {
 			if (a.nextInt(72) != b.nextInt(72) || a.nextDouble() != b.nextDouble() || a.nextLong() != b.nextLong()) {
-				throw new AssertionError("StateRandom diverged from java.util.Random at draw " + i);
+				throw new AssertionError("Rng stream diverged from java.util.Random at draw " + i);
 			}
 		}
-		System.out.println("StateRandom matches java.util.Random");
+		System.out.println("Rng stream matches java.util.Random");
 	}
 
 	private static void check(boolean ok, String what, RankedFilter.Result r) {

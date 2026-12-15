@@ -1,8 +1,7 @@
 package dev.rankedfsg.mixin;
 
-import dev.rankedfsg.RankedFsg;
-import dev.rankedfsg.RankedRng;
-import net.minecraft.entity.Entity;
+import dev.rankedfsg.ranked.Ranked;
+import dev.rankedfsg.ranked.Rng;
 import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.server.world.ServerWorld;
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,13 +10,12 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.Random;
 
-/** Ranked: endermite spawns from pearls standardized per dimension. */
+/** Ranked: whether a landing ender pearl spawns an endermite comes from a seeded stream, separate per dimension. */
 @Mixin(EnderPearlEntity.class)
 public abstract class EnderPearlEntityMixin {
-	@Redirect(method = "onCollision", at = @At(value = "FIELD", target = "Lnet/minecraft/entity/projectile/thrown/EnderPearlEntity;random:Ljava/util/Random;"))
-	private Random rankedfsg$endermite(EnderPearlEntity self) {
-		Entity e = self;
-		if (!RankedFsg.standardizeRng || !(e.world instanceof ServerWorld)) return ((EntityAccessor) e).rankedfsg$getRandom();
-		return RankedRng.stream((ServerWorld) e.world, "endermite/" + e.world.getRegistryKey().getValue());
+	@Redirect(method = "onCollision", at = @At(value = "INVOKE", target = "Ljava/util/Random;nextFloat()F"))
+	private float rankedfsg$endermite(Random random) {
+		EnderPearlEntity self = (EnderPearlEntity) (Object) this;
+		return Ranked.rng() && self.world instanceof ServerWorld ? Rng.of((ServerWorld) self.world).get(Rng.Type.ENDER_MITE).nextFloat() : random.nextFloat();
 	}
 }

@@ -1,34 +1,39 @@
 package dev.rankedfsg.mixin;
 
-import dev.rankedfsg.RankedFsg;
-import dev.rankedfsg.RankedRng;
+import dev.rankedfsg.ranked.Ranked;
+import dev.rankedfsg.ranked.Rng;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.DeadBushBlock;
+import net.minecraft.block.GravelBlock;
+import net.minecraft.block.LeavesBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.loot.context.LootContext;
-import net.minecraft.util.registry.Registry;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
+/** Ranked: every block's drops come from a seeded stream (gravel, dead bushes, leaves, glowstone, melons: their own). */
 @Mixin(AbstractBlock.class)
 public abstract class AbstractBlockMixin {
-	/** Ranked standardizes these block drops: flint, apples, sticks, gilded blackstone, glowstone dust. */
-	private static final Set<Block> RANKED_DROPS = new HashSet<>(Arrays.asList(Blocks.GRAVEL, Blocks.OAK_LEAVES,
-		Blocks.DARK_OAK_LEAVES, Blocks.DEAD_BUSH, Blocks.GILDED_BLACKSTONE, Blocks.GLOWSTONE));
+	@Shadow protected abstract Block asBlock();
 
 	@Inject(method = "getDroppedStacks", at = @At("HEAD"))
-	private void rankedfsg$standardDrops(BlockState state, LootContext.Builder builder, CallbackInfoReturnable<List<ItemStack>> cir) {
-		if (RankedFsg.standardizeRng && RANKED_DROPS.contains(state.getBlock())) {
-			builder.random(RankedRng.stream(builder.getWorld(), "block/" + Registry.BLOCK.getId(state.getBlock())));
-		}
+	private void rankedfsg$dropStream(BlockState state, LootContext.Builder builder, CallbackInfoReturnable<List<ItemStack>> cir) {
+		if (!Ranked.rng()) return;
+		Rng rng = Rng.of(builder.getWorld().getServer());
+		Block block = asBlock();
+		if (block instanceof GravelBlock) builder.random(rng.get(Rng.Type.FLINT));
+		else if (block instanceof DeadBushBlock) builder.random(rng.get(Rng.Type.DEAD_BUSH));
+		else if (block instanceof LeavesBlock) builder.random(rng.get(Rng.Type.LEAVES));
+		else if (block == Blocks.GLOWSTONE) builder.random(rng.get(Rng.Type.GLOWSTONES_DROP));
+		else if (block == Blocks.MELON) builder.random(rng.get(Rng.Type.MELONS_DROP));
+		else builder.random(rng.get(block.getLootTableId()));
 	}
 }

@@ -97,7 +97,7 @@ public final class RankedFilter {
 	/** Land biome categories with passive food mobs (the ruined portal "animals nearby" rule). */
 	private static final Set<Biome.Category> ANIMAL_BIOMES = new HashSet<>(Arrays.asList(Biome.Category.PLAINS,
 		Biome.Category.FOREST, Biome.Category.TAIGA, Biome.Category.SAVANNA, Biome.Category.EXTREME_HILLS,
-		Biome.Category.JUNGLE, Biome.Category.SWAMP, Biome.Category.ICY, Biome.Category.MUSHROOM));
+		Biome.Category.JUNGLE, Biome.Category.SWAMP, Biome.Category.ICY, Biome.Category.MUSHROOM, Biome.Category.DESERT)); // desert: rabbits
 
 	private final ChunkRand rand = new ChunkRand();
 	private final BastionRemnant bastion = new BastionRemnant(V);
@@ -379,10 +379,6 @@ public final class RankedFilter {
 		return ironOk && (!needFood || items.stream().anyMatch(s -> FOOD.contains(s.getItem())));
 	}
 
-	/**
-	 * Ranked: a light source, enterable with chest obsidian (80% of seeds) or a bucket (20%), food, and 18+ iron
-	 * nuggets left over after crafting what is still missing (flint and steel = 9 nuggets, bucket = 27).
-	 */
 	/** Ranked ruined portal food: "animals within 5 chunks", approximated by a biome with passive mobs that close. */
 	static boolean animalsNear(BiomeSource biomes, CPos c) {
 		return biomeWithin(biomes, c, 5, b -> ANIMAL_BIOMES.contains(b.getCategory()));
@@ -393,10 +389,18 @@ public final class RankedFilter {
 		return new Random(seed ^ 0x5EEDL).nextInt(5) == 0;
 	}
 
+	/** Most iron nuggets Ranked's extra ruined portal loot pool adds (18-24); the probe counts the real roll. */
+	static final int EXTRA_NUGGETS_MAX = 24;
+
+	/**
+	 * Ranked: a light source, enterable with chest obsidian (80% of seeds) or a bucket (20%), food, and 18+ iron
+	 * nuggets left over after crafting what is still missing (flint and steel = 9 nuggets, bucket = 27). Ranked's
+	 * modified loot adds 18-24 nuggets to every overworld ruined portal chest; this pre-check assumes the most.
+	 */
 	static boolean ruinedPortalOk(long seed, RuinedPortalGenerator g, List<ItemStack> items, boolean animalsNear) {
 		RuinedPortalGenerator.Location loc = g.getLocation();
 		if (loc == RuinedPortalGenerator.Location.UNDERGROUND || loc == RuinedPortalGenerator.Location.ON_OCEAN_FLOOR) return false;
-		int nuggets = count(items, Items.IRON_NUGGET);
+		int nuggets = count(items, Items.IRON_NUGGET) + EXTRA_NUGGETS_MAX;
 		boolean light = count(items, Items.FLINT_AND_STEEL) > 0 || count(items, Items.FIRE_CHARGE) > 0;
 		int cost = 0;
 		if (!light) {

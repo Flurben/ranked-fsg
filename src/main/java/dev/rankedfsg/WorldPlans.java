@@ -10,13 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What the filter chose for a world (structure and spawn), keyed by overworld seed. Worldgen threads read it to keep
- * block-entity structures away from spawn; {@link LavaPool} reads it once the world exists. Saved with the world so chunks
- * generated after a reload follow the same plan.
+ * Ranked's world changes to filtered worlds only (see {@code ranked.Ranked}). Saved with the world so chunks generated
+ * after a reload follow the same plan.
  */
 public final class WorldPlans {
-	/** Ranked's "Remove Block Entities From Spawn" (dungeons, ocean ruins, mineshafts); radius is our choice. */
-	public static final int SPAWN_CLEAR_CHUNKS = 10;
-
 	public static final class Plan {
 		public final RankedFilter.OverworldType type;
 		public final int structureChunkX, structureChunkZ, spawnX, spawnZ, bastionChunkX, bastionChunkZ, fortressChunkX, fortressChunkZ;
@@ -24,11 +21,6 @@ public final class WorldPlans {
 		Plan(RankedFilter.OverworldType type, int sx, int sz, int spawnX, int spawnZ, int bx, int bz, int fx, int fz) {
 			this.type = type; this.structureChunkX = sx; this.structureChunkZ = sz; this.spawnX = spawnX; this.spawnZ = spawnZ;
 			this.bastionChunkX = bx; this.bastionChunkZ = bz; this.fortressChunkX = fx; this.fortressChunkZ = fz;
-		}
-
-		public boolean nearSpawn(int chunkX, int chunkZ) {
-			int dx = chunkX - (spawnX >> 4), dz = chunkZ - (spawnZ >> 4);
-			return dx * dx + dz * dz <= SPAWN_CLEAR_CHUNKS * SPAWN_CLEAR_CHUNKS;
 		}
 	}
 

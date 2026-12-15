@@ -1,6 +1,5 @@
 package dev.rankedfsg.mixin;
 
-import dev.rankedfsg.RankedFsg;
 import net.minecraft.entity.mob.ElderGuardianEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -17,6 +16,6 @@ import java.util.function.Predicate;
 public abstract class ElderGuardianEntityMixin {
 	@Redirect(method = "mobTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ServerWorld;getPlayers(Ljava/util/function/Predicate;)Ljava/util/List;"))
 	private List<ServerPlayerEntity> rankedfsg$noFatigue(ServerWorld world, Predicate<? super ServerPlayerEntity> predicate) {
-		return RankedFsg.standardizeRng ? Collections.emptyList() : world.getPlayers(predicate);
+		return dev.rankedfsg.ranked.Ranked.filtered(world) ? Collections.emptyList() : world.getPlayers(predicate);
 	}
 }
